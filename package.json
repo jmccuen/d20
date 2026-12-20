@@ -42,6 +42,28 @@
       "configurable",
       "location"
     ],
+    "usesPermissions": [
+      {
+        "name": "Health",
+        "reason": "Shows your steps, heart rate and sleep on the journey scene",
+        "required": true
+      },
+      {
+        "name": "Location",
+        "reason": "Finds your local weather",
+        "required": false
+      },
+      {
+        "name": "Internet",
+        "parameters": {
+          "domains": [
+            "api.open-meteo.com"
+          ]
+        },
+        "reason": "Fetches the current weather from Open-Meteo",
+        "required": false
+      }
+    ],
     "resources": {
       "media": [
         {
