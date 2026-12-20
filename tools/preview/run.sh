@@ -14,6 +14,7 @@
 #   tools/preview/run.sh tick       # 10:59 -> 11:00 roll-over
 #   tools/preview/run.sh throw24    # throw with the 24-hour D20
 #   tools/preview/run.sh static gabbro   # same, on the round Pebble Round 2
+#   SCALE=1 tools/preview/run.sh store emery   # store frames; then store.py
 #
 # Output: tools/preview/build/<platform>/<scenario>/
 set -euo pipefail
@@ -40,4 +41,4 @@ $CC $plat -std=c11 -O1 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function 
 
 rm -rf "$build/$scenario"   # no stale frames from a longer earlier run
 "$build/preview.exe" "$build/$scenario.log" "$scenario" 2>/dev/null
-python "$here/render.py" "$build/$scenario.log" "$build/$scenario" "$root" 2
+python "$here/render.py" "$build/$scenario.log" "$build/$scenario" "$root" "${SCALE:-2}"

@@ -179,7 +179,8 @@ int g_steps = 4287, g_dist = 3120, g_sleep = 6 * 3600 + 720;
 HealthValue health_service_sum_today(HealthMetric m) {
   return m == HealthMetricStepCount ? g_steps : m == HealthMetricWalkedDistanceMeters ? g_dist : g_sleep;
 }
-HealthValue health_service_peek_current_value(HealthMetric m) { return 72; }
+int g_hr = 72;
+HealthValue health_service_peek_current_value(HealthMetric m) { return g_hr; }
 HealthActivityMask health_service_peek_current_activities(void) { return 0; }
 
 struct DictionaryIterator { Tuple *t[8]; int n; };

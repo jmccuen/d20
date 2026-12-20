@@ -38,7 +38,7 @@ module.exports = [
       },
       {
         type: 'select', messageKey: 'FAMILIAR', label: 'Familiar', defaultValue: '0',
-        description: 'Sits on the banner while your phone is connected.',
+        description: 'Sits on the banner while your phone is connected; it fades when the phone is away.',
         options: [
           { label: 'Raven', value: '0' },
           { label: 'Owl', value: '1' },
@@ -47,6 +47,26 @@ module.exports = [
           { label: 'Fox', value: '4' },
           { label: 'Frog', value: '5' }
         ]
+      }
+    ]
+  },
+
+  {
+    type: 'section',
+    items: [
+      { type: 'heading', defaultValue: 'Rolling' },
+      {
+        type: 'radiogroup', messageKey: 'AUTO_ROLL', label: 'Throw the dice', defaultValue: '0',
+        description: 'A throw sends all three dice across the tray. Between throws, a die that changes just tips onto its new face. Throwing every minute uses more battery.',
+        options: [
+          { label: 'Only when I shake the watch', value: '0' },
+          { label: 'Every hour', value: '1' },
+          { label: 'Every minute', value: '2' }
+        ]
+      },
+      {
+        type: 'toggle', messageKey: 'ROLL_ON_SHAKE', label: 'Roll on shake', defaultValue: true,
+        description: 'Flick your wrist or tap the watch to throw the dice.'
       }
     ]
   },

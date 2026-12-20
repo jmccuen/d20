@@ -2,16 +2,18 @@
 gen_icons.py — build the info-area sprites.
 
 Writes into resources/:
-  scene/heart_lg.png                 34x30 heart; the BPM is written inside
+  scene/heart.png                    28x25 heart for the banner; the BPM is
+                                     written inside
   scene/sky.png                      6 frames of 60x38: a cloud big enough
                                      to carry the temperature, dressed for
                                      the weather (clear, partly, cloudy,
                                      rain, snow, storm)
-  scene/torch_lg.png                 4 frames of 32x58: torch with a big
-                                     layered flame (full, half, embers, out);
-                                     the battery number sits in its core
-  scene/mage_*.png, scene/camp.png   the original mage and camp art,
-                                     scaled 2x (nearest neighbour)
+  scene/torch.png                    5 frames of 26x46: the torch the
+                                     adventurer carries, one flame per 20%
+                                     of battery; the number sits in its core
+  scene/campfire.png                 36x40 campfire; last night's sleep is
+                                     written in the flame
+  scene/mage_*.png                   the original mage art, scaled 2x
 
 Icons are rasterised from simple shapes: a pixel is inside or outside,
 inside pixels touching the outside get the outline colour. Every colour
@@ -70,7 +72,7 @@ TAN, LTAN, DTAN = rgb(0xFFAA55), rgb(0xFFFFAA), rgb(0xAA5500)
 CREAM = rgb(0xFFFFFF)
 
 
-def heart_lg(w=34, h=30):
+def heart_lg(w, h):
     sx, sy = w / 16, h / 14
 
     def inside(x, y):
@@ -84,9 +86,9 @@ def heart_lg(w=34, h=30):
         return abs(x - 8) <= 7.6 * (13.8 - y) / 8.6
 
     def shade(x, y):
-        if (x - 6.5) ** 2 + (y - 5.5) ** 2 < 4:   # highlight, clear of the number
+        if (x - w * 0.16) ** 2 + (y - h * 0.16) ** 2 < 1.5:   # highlight, clear of the number
             return PINK
-        if y > 17 and x > 19 and (x - 17) + (y - 15) > 8:
+        if y > h * 0.57 and x > w * 0.56 and (x - w / 2) + (y - h / 2) > w * 0.24:
             return DRED
         return None
     return raster(w, h, inside, RED, shade=shade)
@@ -172,12 +174,11 @@ def sky_frames():
     return sheet
 
 
-TW, TH = 32, 58          # torch frame
-CORE_Y = 22              # centre of the flame core (TORCH_CORE_Y in widgets.c)
 PALE = rgb(0xFFFFAA)
+WHITE_HOT = rgb(0xFFFFFF)
 
 
-def flame_mask(tip, base, half_w, cx=16.0, lean=2.0):
+def flame_mask(tip, base, half_w, cx, lean=2.0):
     """Teardrop: pointed tip at row `tip`, round belly, base at `base`.
     The tip leans right by `lean` px, like a flame in a draught."""
     h = base - tip
@@ -186,72 +187,112 @@ def flame_mask(tip, base, half_w, cx=16.0, lean=2.0):
         t = (y - tip) / h
         if t < 0 or t > 1:
             return False
-        if t < 0.72:
-            w = half_w * math.sin(t / 0.72 * math.pi / 2) ** 0.85
+        if t < 0.66:
+            w = half_w * math.sin(t / 0.66 * math.pi / 2) ** 0.8
         else:
-            w = half_w * (1 - ((t - 0.72) / 0.28) ** 2 * 0.45)
+            w = half_w * (1 - ((t - 0.66) / 0.34) ** 2 * 0.40)
         c = cx + lean * (1 - t) ** 2
         return abs(x - c) <= w
     return inside
 
 
-def layered_flame(tip, base, half_w):
-    im = Image.new("RGBA", (TW, TH), CLEAR)
-    h = base - tip
-    layers = [  # (tip shift, half-width scale, fill, edge)
-        (0.00, 1.00, DORA, DRED),
-        (0.18, 0.80, ORA, ORA),
-        (0.34, 0.62, YEL, YEL),
-        (0.46, 0.46, PALE, PALE),
-    ]
+def layered_flame(w, h, tip, base, half_w, layers, cx, lean=2.0):
+    """layers: (tip shift, half-width scale, fill, edge), outermost first."""
+    im = Image.new("RGBA", (w, h), CLEAR)
+    fh = base - tip
     for shift, scale, fill, edge in layers:
-        m = flame_mask(tip + h * shift, base - 1 - h * shift * 0.15,
-                       half_w * scale, lean=2.0 * (1 - shift))
-        im.alpha_composite(raster(TW, TH, m, fill, outline=edge))
+        m = flame_mask(tip + fh * shift, base - fh * shift * 0.12,
+                       half_w * scale, cx, lean=lean * (1 - shift))
+        im.alpha_composite(raster(w, h, m, fill, outline=edge))
     return im
 
 
-def torch_lg():
-    """4 frames of 32x58: full, half, embers, out. Big layered flame whose
-    pale core (centred on CORE_Y) carries the battery number."""
+# The torch the adventurer carries: one look per 20% of battery, each
+# with a flame body big enough to carry the number.
+TW, TH = 26, 46
+TORCH_BASE = 31          # flame base row; the cup starts just under it
+TORCH_STATES = [  # (tip, half width, layers, sparks, smoke)
+    (0,  12.5, [(0, 1, DORA, DRED), (0.14, .84, ORA, ORA), (0.28, .70, YEL, YEL),
+                (0.40, .58, WHITE_HOT, PALE)], True, False),          # 80-100
+    (3,  12.0, [(0, 1, DORA, DRED), (0.16, .82, ORA, ORA), (0.32, .66, YEL, YEL)],
+     False, False),                                                    # 60-79
+    (7,  11.5, [(0, 1, DORA, DRED), (0.20, .80, ORA, ORA)], False, False),  # 40-59
+    (11, 11.0, [(0, 1, RED, DRED), (0.30, .74, DORA, DORA)], False, True),  # 20-39
+    (15, 10.5, [(0, 1, DRED, K), (0.45, .55, RED, RED)], False, True),      # 0-19
+]
+
+
+def torch_frames():
     frames = []
-    for state in range(4):
+    for tip, hw, layers, sparks, smoke in TORCH_STATES:
         f = Image.new("RGBA", (TW, TH), CLEAR)
+        cx = TW / 2
         # Handle: a tapering wooden stick.
-        for y in range(38, TH):
-            t = (y - 38) / (TH - 38)
-            half = 5 - 2 * t
+        for y in range(TORCH_BASE + 5, TH):
+            t = (y - TORCH_BASE - 5) / (TH - TORCH_BASE - 5)
+            half = 3.2 - 1.2 * t
             for x in range(TW):
-                d = abs(x + 0.5 - 16)
+                d = abs(x + 0.5 - cx)
                 if d <= half:
                     edge = d > half - 1 or y == TH - 1
                     grain = DBROWN if (x * 3 + y) % 7 == 0 else BROWN
                     f.putpixel((x, y), K if edge else grain)
-        # Iron cup with two rivets.
-        for y in range(33, 39):
-            half = 9 - (y - 33) * 0.6
+        # Iron cup.
+        for y in range(TORCH_BASE - 1, TORCH_BASE + 5):
+            half = 7 - (y - TORCH_BASE + 1) * 0.6
             for x in range(TW):
-                d = abs(x + 0.5 - 16)
+                d = abs(x + 0.5 - cx)
                 if d <= half:
-                    edge = d > half - 1 or y in (33, 38)
-                    f.putpixel((x, y), K if edge else (LGRAY if y == 34 else DGRAY))
-        for x in (11, 20):
-            f.putpixel((x, 36), LGRAY)
-        if state == 0:
-            f.alpha_composite(layered_flame(0, 35, 14.5))
-        elif state == 1:
-            f.alpha_composite(layered_flame(9, 35, 12.0))
-        elif state == 2:
-            f.alpha_composite(layered_flame(25, 35, 6.5))
-        else:
-            for k, (x, y) in enumerate(((16, 30), (17, 27), (17, 24), (16, 21), (15, 18), (16, 15))):
-                f.putpixel((x, y), DGRAY if k < 4 else LGRAY)
-                f.putpixel((x + 1, y), DGRAY if k < 3 else LGRAY)
+                    edge = d > half - 1 or y in (TORCH_BASE - 1, TORCH_BASE + 4)
+                    f.putpixel((x, y), K if edge else (LGRAY if y == TORCH_BASE else DGRAY))
+        f.alpha_composite(layered_flame(TW, TH, tip, TORCH_BASE + 1, hw, layers, cx))
+        if sparks:
+            for x, y in ((3, 6), (22, 2), (20, 9)):
+                f.putpixel((x, y), YEL)
+        if smoke:
+            for k, (x, y) in enumerate(((15, tip - 2), (16, tip - 4), (16, tip - 6),
+                                        (15, tip - 8), (14, tip - 10))):
+                if y >= 0:
+                    f.putpixel((x, y), DGRAY if k < 3 else LGRAY)
         frames.append(f)
-    sheet = Image.new("RGBA", (TW * 4, TH), CLEAR)
+    sheet = Image.new("RGBA", (TW * len(frames), TH), CLEAR)
     for i, fr in enumerate(frames):
         sheet.alpha_composite(fr, (TW * i, 0))
     return sheet
+
+
+# Campfire: crossed logs on a ring of stones, a wide flame with a pale
+# belly that carries last night's sleep.
+CW, CH = 36, 40
+STONE, LSTONE = rgb(0x555555), rgb(0xAAAAAA)
+
+
+def campfire():
+    f = Image.new("RGBA", (CW, CH), CLEAR)
+    # Side tongues behind the main flame.
+    tongues = [(0, 1, DORA, DRED), (0.25, .6, ORA, ORA)]
+    f.alpha_composite(layered_flame(CW, CH, 10, 32, 6.5, tongues, 8.5, lean=-2))
+    f.alpha_composite(layered_flame(CW, CH, 8, 32, 6.5, tongues, 27.5, lean=2))
+    f.alpha_composite(layered_flame(CW, CH, 0, 33, 13.5,
+        [(0, 1, DORA, DRED), (0.16, .84, ORA, ORA), (0.30, .70, YEL, YEL),
+         (0.42, .56, PALE, PALE)], CW / 2))
+    # Two crossed logs.
+    def log(x0, y0, x1, y1):
+        def inside(x, y):
+            vx, vy = x1 - x0, y1 - y0
+            t = max(0, min(1, ((x - x0) * vx + (y - y0) * vy) / (vx * vx + vy * vy)))
+            px, py = x0 + vx * t, y0 + vy * t
+            return (x - px) ** 2 + (y - py) ** 2 <= 2.6 ** 2
+        return raster(CW, CH, inside, BROWN,
+                      shade=lambda x, y: DBROWN if (x + 2 * y) % 5 == 0 else None)
+    f.alpha_composite(log(5, 37, 31, 31))
+    f.alpha_composite(log(5, 31, 31, 37))
+    # Stones along the front.
+    for sx in (3, 11, 19, 27):
+        f.alpha_composite(raster(CW, CH,
+            lambda x, y, sx=sx: ((x - sx - 3) / 3.6) ** 2 + ((y - 37) / 2.6) ** 2 <= 1,
+            STONE, shade=lambda x, y: LSTONE if y < 37 else None))
+    return f
 
 
 def scale2(src, dst):
@@ -269,13 +310,12 @@ def save(im, rel):
 
 
 def main():
-    save(heart_lg(), "scene/heart_lg.png")
+    save(heart_lg(28, 25), "scene/heart.png")
     save(sky_frames(), "scene/sky.png")
-    save(torch_lg(), "scene/torch_lg.png")
-    os.makedirs(os.path.join(RES, "scene"), exist_ok=True)
+    save(torch_frames(), "scene/torch.png")
+    save(campfire(), "scene/campfire.png")
     for n in ("idle_1", "walk_1", "walk_2", "walk_3"):
         scale2(f"mage/{n}.png", f"scene/mage_{n}.png")
-    scale2("camp/camp.png", "scene/camp.png")
 
 
 if __name__ == "__main__":

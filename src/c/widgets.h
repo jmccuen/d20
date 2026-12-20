@@ -1,6 +1,7 @@
 /*
- * widgets.h — date ribbon, familiar, and the scene objects that carry
- * the stats: heart (heart rate), cloud (weather), torch (battery).
+ * widgets.h — date ribbon (with the heart and familiar), the familiar
+ * and heart on their own, and the cloud that carries the weather. The
+ * torch (battery) is carried by the adventurer: see journey.h.
  */
 
 #pragma once
@@ -28,28 +29,20 @@ void widgets_deinit(void);
  * Call after theme_set() and whenever settings change. */
 void widgets_apply_theme(uint8_t familiar);
 
-/* Rectangular: banner + familiar + feather + date across `bounds`.
- * Round: the date on a pill filling `bounds` (familiar drawn separately). */
-void widgets_draw_ribbon(GContext *ctx, GRect bounds,
-                         int16_t day_of_year, const char *date_str,
-                         bool bluetooth);
+/* Rectangular: heart (BPM) + date + familiar across the banner.
+ * Round: the date on a pill filling `bounds` (heart and familiar drawn
+ * separately). The date is "Wed 27 May · Day 147", shortened to fit. */
+void widgets_draw_ribbon(GContext *ctx, GRect bounds, int16_t day_of_year,
+                         const char *weekday, const char *date_str,
+                         bool bluetooth, const char *bpm);
 
 /* The familiar alone, centred on `c`; faint when bluetooth is false.
  * on_page: drawn straight on the page (round) rather than the banner. */
 void widgets_draw_familiar(GContext *ctx, GPoint c, bool bluetooth, bool on_page);
 
-/* Torch frame for a battery percentage: 0 full .. 3 out. */
-uint8_t widgets_torch_state(uint8_t pct);
-
-/* The scene objects. Each carries its own number, so every number keeps
- * a fixed place and a high-contrast surface:
- *   heart   — big heart centred on c, BPM written inside in white
+/* The scene objects. Each carries its own number:
+ *   heart   — heart centred on c, BPM written inside in white
  *   weather — a cloud dressed for the weather centred on c, the
- *             temperature written on the cloud
- *   torch   — 2x torch whose flame burns down with the battery; top is
- *             the top-centre of the sprite; the number burns in the
- *             flame (`ink` once the flame is down to embers) */
+ *             temperature written on the cloud */
 void widgets_draw_heart(GContext *ctx, GPoint c, const char *bpm);
 void widgets_draw_weather(GContext *ctx, GPoint c, uint8_t icon, const char *temp);
-void widgets_draw_torch(GContext *ctx, GPoint top, uint8_t pct,
-                        const char *pct_text, GColor ink);

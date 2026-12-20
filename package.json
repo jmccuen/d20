@@ -34,6 +34,8 @@
       "FAMILIAR",
       "STEP_GOAL",
       "HOUR_MODE",
+      "AUTO_ROLL",
+      "ROLL_ON_SHAKE",
       "WEATHER_TEMP",
       "WEATHER_CODE"
     ],
@@ -76,14 +78,6 @@
         },
         {
           "type": "bitmap",
-          "name": "IMAGE_FEATHER",
-          "file": "parchment/feather_icon.png",
-          "targetPlatforms": [
-            "emery"
-          ]
-        },
-        {
-          "type": "bitmap",
           "name": "IMAGE_MAGE_IDLE",
           "file": "scene/mage_idle_1.png"
         },
@@ -104,23 +98,23 @@
         },
         {
           "type": "bitmap",
-          "name": "IMAGE_CAMP",
-          "file": "scene/camp.png"
-        },
-        {
-          "type": "bitmap",
-          "name": "IMAGE_HEART_LG",
-          "file": "scene/heart_lg.png"
-        },
-        {
-          "type": "bitmap",
           "name": "IMAGE_SKY",
           "file": "scene/sky.png"
         },
         {
           "type": "bitmap",
-          "name": "IMAGE_TORCH_LG",
-          "file": "scene/torch_lg.png"
+          "name": "IMAGE_HEART",
+          "file": "scene/heart.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_TORCH",
+          "file": "scene/torch.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_CAMPFIRE",
+          "file": "scene/campfire.png"
         },
         {
           "type": "bitmap",

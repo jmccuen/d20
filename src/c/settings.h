@@ -28,6 +28,14 @@ typedef enum {
   HOUR_MODE_24,      /* D20, 0..23 */
 } HourMode;
 
+/* When the dice are thrown across the tray on their own. Between
+ * throws a changed die still tips onto its new face in place. */
+typedef enum {
+  AUTO_ROLL_NEVER,   /* only when you shake the watch */
+  AUTO_ROLL_HOUR,    /* a throw when the hour changes */
+  AUTO_ROLL_MINUTE,  /* a throw every minute */
+} AutoRoll;
+
 typedef enum {
   FAMILIAR_RAVEN,
   FAMILIAR_OWL,
@@ -46,6 +54,8 @@ typedef struct {
   uint8_t  familiar;     /* Familiar */
   uint8_t  hour_mode;    /* HourMode */
   int32_t  step_goal;
+  uint8_t  auto_roll;    /* AutoRoll */
+  bool     roll_on_shake;
 } Settings;
 
 /* Reads persisted settings (or defaults). Call once at startup. */

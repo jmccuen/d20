@@ -2,8 +2,10 @@
  * settings.c — persistence and AppMessage parsing for Settings.
  *
  * The struct is stored as one blob under PERSIST_KEY together with a
- * version byte; if the layout changes, bump SETTINGS_VERSION and old
- * blobs are discarded in favour of defaults.
+ * version byte. New fields go at the end of Settings: an older, shorter
+ * blob is still read, and the fields it lacks keep their defaults. Bump
+ * SETTINGS_VERSION only when existing fields change meaning; older
+ * blobs are then discarded in favour of defaults.
  *
  * Clay sends a select's value as a string and a toggle as an integer,
  * so tuple_int() accepts either.
@@ -11,10 +13,13 @@
 
 #include "settings.h"
 #include "theme.h"
+#include <stddef.h>
 #include <stdlib.h>
 
 #define PERSIST_KEY       1
 #define SETTINGS_VERSION  2
+/* Size of a stored blob before auto_roll / roll_on_shake were added. */
+#define STORED_V2_SIZE    ((int)(offsetof(Stored, s) + offsetof(Settings, auto_roll)))
 
 typedef struct {
   uint8_t  version;
@@ -31,6 +36,8 @@ static void set_defaults(Settings *s) {
   s->familiar   = FAMILIAR_RAVEN;
   s->hour_mode  = HOUR_MODE_WATCH;
   s->step_goal  = 10000;
+  s->auto_roll  = AUTO_ROLL_NEVER;
+  s->roll_on_shake = true;
 }
 
 static void clamp(Settings *s) {
@@ -42,14 +49,19 @@ static void clamp(Settings *s) {
   if (s->hour_mode > HOUR_MODE_24)       s->hour_mode = HOUR_MODE_WATCH;
   if (s->step_goal < 1000)               s->step_goal = 1000;
   if (s->step_goal > 100000)             s->step_goal = 100000;
+  if (s->auto_roll > AUTO_ROLL_MINUTE)   s->auto_roll = AUTO_ROLL_NEVER;
 }
 
 void settings_load(void) {
   set_defaults(&s_settings);
+  if (!persist_exists(PERSIST_KEY)) return;
+  /* Read over the defaults: a shorter, older blob leaves the newer
+   * fields at their default values. */
   Stored st;
-  if (persist_exists(PERSIST_KEY) &&
-      persist_read_data(PERSIST_KEY, &st, sizeof(st)) == (int)sizeof(st) &&
-      st.version == SETTINGS_VERSION) {
+  st.version = 0;
+  st.s = s_settings;
+  int n = persist_read_data(PERSIST_KEY, &st, sizeof(st));
+  if (n >= STORED_V2_SIZE && st.version == SETTINGS_VERSION) {
     s_settings = st.s;
     clamp(&s_settings);
   }
@@ -98,6 +110,8 @@ bool settings_apply(DictionaryIterator *iter) {
   if (tuple_int(dict_find(iter, MESSAGE_KEY_FAMILIAR), &v))      { next.familiar   = (uint8_t)v; seen = true; }
   if (tuple_int(dict_find(iter, MESSAGE_KEY_STEP_GOAL), &v))     { next.step_goal  = v;          seen = true; }
   if (tuple_int(dict_find(iter, MESSAGE_KEY_HOUR_MODE), &v))     { next.hour_mode  = (uint8_t)v; seen = true; }
+  if (tuple_int(dict_find(iter, MESSAGE_KEY_AUTO_ROLL), &v))     { next.auto_roll  = (uint8_t)v; seen = true; }
+  if (tuple_int(dict_find(iter, MESSAGE_KEY_ROLL_ON_SHAKE), &v)) { next.roll_on_shake = v != 0; seen = true; }
   if (!seen) return false;
 
   clamp(&next);
@@ -107,7 +121,9 @@ bool settings_apply(DictionaryIterator *iter) {
       next.dist_unit == s_settings.dist_unit &&
       next.familiar == s_settings.familiar &&
       next.hour_mode == s_settings.hour_mode &&
-      next.step_goal == s_settings.step_goal) {
+      next.step_goal == s_settings.step_goal &&
+      next.auto_roll == s_settings.auto_roll &&
+      next.roll_on_shake == s_settings.roll_on_shake) {
     return false;
   }
   s_settings = next;

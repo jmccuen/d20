@@ -3,7 +3,7 @@
 #include "face.h"
 extern FILE *g_out;
 extern struct tm g_tm;
-extern int g_steps;
+extern int g_steps, g_dist, g_sleep, g_hr;
 extern bool g_24h;
 int mock_anim_step(uint32_t dt);
 void mock_render_layer(Layer *l, int ox, int oy);
@@ -17,8 +17,16 @@ static void frame(const char *name) {
   mock_render_layer(s_win.root, 0, 0);
 }
 
+static void set_date(int mon, int mday) {   /* 2026; mon 0-based */
+  static const int cum[12] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
+  g_tm.tm_year = 126; g_tm.tm_mon = mon; g_tm.tm_mday = mday;
+  g_tm.tm_yday = cum[mon] + mday - 1;
+  g_tm.tm_wday = (4 + g_tm.tm_yday) % 7;     /* 1 Jan 2026 was a Thursday */
+}
+
 static void set_time(int h, int m) {
-  g_tm.tm_hour = h; g_tm.tm_min = m; g_tm.tm_yday = 146; g_tm.tm_mday = 27; g_tm.tm_mon = 4; g_tm.tm_year = 126;
+  if (!g_tm.tm_year) set_date(4, 27);
+  g_tm.tm_hour = h; g_tm.tm_min = m;
 }
 
 static void settings(const char *theme, const char *dice, const char *fam, const char *temp, const char *dist) {
@@ -34,6 +42,83 @@ static void hour_mode(const char *m) {
 }
 
 static void settle(void) { while (mock_anim_step(33)) {} }
+
+/* Store assets: frames named <asset>_<NNN>; tools/preview/store.py turns
+ * each asset into a GIF (identical frames merge into one long frame). */
+static int s_n;
+static char s_asset[32];
+static void begin(const char *asset) { snprintf(s_asset, sizeof(s_asset), "%s", asset); s_n = 0; }
+static void shot(void) { char n[48]; sprintf(n, "%s_%03d", s_asset, s_n++); frame(n); }
+static void hold(int ms) { for (int t = 0; t < ms; t += 33) shot(); }
+static void play(void) { do shot(); while (mock_anim_step(33)); shot(); }
+
+/* One moment of someone's day: date, time and every stat. */
+typedef struct {
+  int mon, mday, h, m;
+  int steps, batt, temp, icon, hr, sleep_h;
+} Scene;
+
+static void scene(const Scene *c) {
+  g_steps = c->steps;
+  g_dist  = c->steps * 3 / 4;
+  g_hr    = c->hr;
+  g_sleep = c->sleep_h * 3600 + 600;
+  face_on_battery((BatteryChargeState){ .charge_percent = c->batt });
+  face_on_weather(c->temp, c->icon);
+  face_on_health(HealthEventHeartRateUpdate);
+  set_date(c->mon, c->mday);
+  set_time(c->h, c->m);
+  face_on_tick(&g_tm, MINUTE_UNIT | HOUR_UNIT | DAY_UNIT);
+  settle();
+}
+
+static void store_roll(const char *asset, const char *theme, const char *fam,
+                       const char *temp, const char *dist, const Scene *c, unsigned seed) {
+  settings(theme, "0", fam, temp, dist);
+  scene(c);
+  srand(seed);
+  begin(asset);
+  hold(900);
+  face_on_tap(0, 0);
+  play();
+  hold(1600);
+}
+
+static void store_day(void) {
+  /* The torch passes through all five flames (one per 20%). */
+  static const struct { int h, m, steps, batt, temp, icon, hr; } day[] = {
+    {  7, 12,   350,  96, 12, 0,  64 },
+    {  9, 38,  2200,  74, 17, 1,  92 },
+    { 12,  5,  4400,  52, 22, 1,  78 },
+    { 14, 47,  6600,  31, 24, 2, 118 },
+    { 17, 20,  8500,  12, 19, 3,  96 },
+    { 19, 56, 10200,   5, 15, 5,  70 },
+  };
+  set_date(4, 27);
+  settings("0", "0", "0", "0", "0");
+  begin("day");
+  for (unsigned i = 0; i < sizeof(day) / sizeof(day[0]); i++) {
+    g_steps = day[i].steps;
+    g_dist  = day[i].steps * 3 / 4;
+    g_hr    = day[i].hr;
+    face_on_battery((BatteryChargeState){ .charge_percent = day[i].batt });
+    face_on_weather(day[i].temp, day[i].icon);
+    face_on_health(HealthEventHeartRateUpdate);
+    set_time(day[i].h, day[i].m);
+    face_on_tick(&g_tm, MINUTE_UNIT | HOUR_UNIT);
+    play();
+    hold(1100);
+  }
+}
+
+static void store_still(const char *asset, const char *theme, const char *dice,
+                        const char *fam, const char *temp, const char *dist,
+                        const Scene *c) {
+  settings(theme, dice, fam, temp, dist);
+  scene(c);
+  begin(asset);
+  shot();
+}
 
 int main(int argc, char **argv) {
   g_out = fopen(argv[1], "w");
@@ -76,6 +161,49 @@ int main(int argc, char **argv) {
     int i = 0; char n[16];
     do { sprintf(n, "t%03d", i++); frame(n); } while (mock_anim_step(33));
     sprintf(n, "t%03d", i++); frame(n);
+  } else if (!strcmp(mode, "store")) {
+    /*                     mon day  h   m  steps batt temp icon  hr sleep */
+    static const Scene
+      wed   = {  4, 27, 10,  8,  4287, 88,  22, 1,  72, 7 },
+      hallo = {  9, 31, 11, 47,  9100, 34,   8, 3,  64, 6 },
+      fri13 = {  1, 13,  6, 21,   650, 100, 12, 5,  58, 8 },
+      solst = { 11, 21,  2, 35,  6600, 52,  -3, 4,  96, 5 },
+      july4 = {  6,  4,  7, 56, 12400, 13,  31, 0, 118, 7 },
+      spring= {  2, 17,  8, 15,  2200, 71,  14, 2,  80, 9 },
+      night = {  0,  1, 21, 47,  7300, 63,   1, 4,  67, 4 },
+      lunch = {  3,  9, 12, 30,  5100, 45,  18, 1,  84, 7 },
+      dusk  = {  8, 19,  6, 42,  8800, 27,  15, 3,  76, 6 },
+      dawn  = {  2,  1,  5, 59,   120, 99,   4, 2,  61, 8 };
+    store_still("still_parchment", "0", "0", "0", "0", "0", &wed);
+    store_still("still_midnight",  "1", "0", "1", "1", "2", &hallo);
+    store_still("still_bloodmoon", "2", "0", "2", "0", "1", &fri13);
+    store_still("still_frostfell", "3", "0", "3", "0", "0", &solst);
+    store_still("still_obsidian",  "0", "4", "4", "1", "0", &july4);
+    store_still("still_emerald",   "1", "7", "5", "0", "1", &spring);
+    store_roll("roll_parchment", "0", "0", "0", "0", &lunch, 11);
+    store_roll("roll_midnight",  "1", "1", "1", "2", &dusk, 23);
+    store_roll("roll_bloodmoon", "2", "2", "0", "1", &dawn, 37);
+    store_roll("roll_frostfell", "3", "3", "1", "0", &spring, 41);
+    hour_mode("2");
+    store_still("still_d20", "3", "0", "3", "0", "0", &night);
+    store_roll("roll_d20", "1", "4", "0", "0", &night, 53);
+    hour_mode("1");
+    store_day();
+  } else if (!strcmp(mode, "rollcfg")) {
+    /* Settings check: prints how many animation frames each event runs. */
+    #define FRAMES(label) do { int f = 0; while (mock_anim_step(33)) f++; \
+      fprintf(stderr, "%-34s %d frames\n", label, f); } while (0)
+    uint32_t k[] = { MESSAGE_KEY_AUTO_ROLL, MESSAGE_KEY_ROLL_ON_SHAKE };
+    const char *v1[] = { "0", "1" }, *v2[] = { "2", "1" }, *v3[] = { "1", "0" };
+    face_on_settings(mock_dict(2, k, v1));
+    set_time(10, 26); face_on_tick(&g_tm, MINUTE_UNIT); FRAMES("never: minute tick (tumble)");
+    face_on_tap(0, 0);                                  FRAMES("never: shake on (throw)");
+    face_on_settings(mock_dict(2, k, v2));
+    set_time(10, 27); face_on_tick(&g_tm, MINUTE_UNIT); FRAMES("minute: minute tick (throw)");
+    face_on_settings(mock_dict(2, k, v3));
+    set_time(10, 28); face_on_tick(&g_tm, MINUTE_UNIT); FRAMES("hour: minute tick (tumble)");
+    set_time(11, 0); face_on_tick(&g_tm, MINUTE_UNIT | HOUR_UNIT); FRAMES("hour: hour tick (throw)");
+    face_on_tap(0, 0);                                  FRAMES("shake off: tap (nothing)");
   } else if (!strcmp(mode, "throw24")) {
     hour_mode("2"); set_time(22, 47); face_on_tick(&g_tm, MINUTE_UNIT | HOUR_UNIT); settle();
     face_on_tap(0, 0);

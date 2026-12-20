@@ -142,7 +142,7 @@ typedef struct DictionaryIterator DictionaryIterator;
 Tuple *dict_find(const DictionaryIterator *it, uint32_t key);
 enum { MESSAGE_KEY_THEME = 1, MESSAGE_KEY_DICE_STYLE, MESSAGE_KEY_TEMP_UNIT, MESSAGE_KEY_DISTANCE_UNIT,
        MESSAGE_KEY_FAMILIAR, MESSAGE_KEY_STEP_GOAL, MESSAGE_KEY_HOUR_MODE, MESSAGE_KEY_WEATHER_TEMP,
-       MESSAGE_KEY_WEATHER_CODE };
+       MESSAGE_KEY_WEATHER_CODE, MESSAGE_KEY_AUTO_ROLL, MESSAGE_KEY_ROLL_ON_SHAKE };
 bool clock_is_24h_style(void);
 
 bool persist_exists(uint32_t key);
