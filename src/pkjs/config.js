@@ -1,0 +1,81 @@
+/*
+ * config.js — Clay definition of the settings page.
+ *
+ * Each messageKey must also be listed in package.json and is read on the
+ * watch in src/c/settings.c. Select values are sent as strings and parsed
+ * there, so the numbers here must match the enums in theme.h / settings.h.
+ */
+
+module.exports = [
+  { type: 'heading', defaultValue: 'Initiative' },
+
+  {
+    type: 'section',
+    items: [
+      { type: 'heading', defaultValue: 'Look' },
+      {
+        type: 'select', messageKey: 'THEME', label: 'Theme', defaultValue: '0',
+        options: [
+          { label: 'Parchment', value: '0' },
+          { label: 'Midnight', value: '1' },
+          { label: 'Blood Moon', value: '2' },
+          { label: 'Frostfell', value: '3' }
+        ]
+      },
+      {
+        type: 'select', messageKey: 'DICE_STYLE', label: 'Dice', defaultValue: '0',
+        description: 'Match the theme, or pick a set of your own.',
+        options: [
+          { label: 'Match theme', value: '0' },
+          { label: 'Bone', value: '1' },
+          { label: 'Silver', value: '2' },
+          { label: 'Ice', value: '3' },
+          { label: 'Obsidian', value: '4' },
+          { label: 'Ruby', value: '5' },
+          { label: 'Sapphire', value: '6' },
+          { label: 'Emerald', value: '7' }
+        ]
+      },
+      {
+        type: 'select', messageKey: 'FAMILIAR', label: 'Familiar', defaultValue: '0',
+        description: 'Sits on the banner while your phone is connected.',
+        options: [
+          { label: 'Raven', value: '0' },
+          { label: 'Owl', value: '1' },
+          { label: 'Cat', value: '2' },
+          { label: 'Bat', value: '3' },
+          { label: 'Fox', value: '4' },
+          { label: 'Frog', value: '5' }
+        ]
+      }
+    ]
+  },
+
+  {
+    type: 'section',
+    items: [
+      { type: 'heading', defaultValue: 'Units' },
+      {
+        type: 'radiogroup', messageKey: 'TEMP_UNIT', label: 'Temperature', defaultValue: '0',
+        options: [
+          { label: 'Celsius (°C)', value: '0' },
+          { label: 'Fahrenheit (°F)', value: '1' }
+        ]
+      },
+      {
+        type: 'radiogroup', messageKey: 'DISTANCE_UNIT', label: 'Journey', defaultValue: '0',
+        options: [
+          { label: 'Steps', value: '0' },
+          { label: 'Kilometres', value: '1' },
+          { label: 'Miles', value: '2' }
+        ]
+      },
+      {
+        type: 'slider', messageKey: 'STEP_GOAL', label: 'Daily step goal',
+        defaultValue: 10000, min: 1000, max: 30000, step: 500
+      }
+    ]
+  },
+
+  { type: 'submit', defaultValue: 'Save' }
+];

@@ -1,23 +1,20 @@
 /*
- * physics.h — single-shot dice-tray physics for the tap-roll.
+ * physics.h — the tap throw: all three dice rolled across the tray.
  *
- * Replaces the three independent TUMBLE_FULL animations that previously
- * fired on tap. Now a single animation drives all three dice through a
- * coordinated throw:
+ * One animation drives a small fixed-timestep simulation:
  *
- *   - At start: each die gets a random linear velocity + angular
- *     velocity. die->value is snapped to the new target up-front so the
- *     per-value rest rotation in dice3d_draw reflects the new face
- *     immediately.
- *   - Phase 1 (0..70%): free flight. Position integrates velocity each
- *     frame, rotation integrates angular velocity. Damping decays both.
- *     Wall and die-die collisions reflect velocities.
- *   - Phase 2 (70..100%): return to home. Position lerps toward rest_xy
- *     and rotation lerps toward zero so the polyhedron settles at the
- *     per-value rest pose with the correct face dead-on.
+ *   - Each die is kicked off in a random direction. It slides, bounces
+ *     off the tray walls and the other dice, and slows under damping.
+ *   - While it travels it ROLLS: the spin axis is perpendicular to the
+ *     direction of travel and the spin rate follows the speed, the way
+ *     a die rolling on a table turns. A bounce changes the direction of
+ *     travel, so it changes the tumble too.
+ *   - Each die then has a settle window in which it eases back to its
+ *     home spot while rolling over, about one fixed axis, onto the face
+ *     it must show. The windows are staggered — ones, then tens, then
+ *     the heavy hour die last.
  *
- * Hour-tick re-rolls (TUMBLE_QUICK) and minute-tick shakes (TUMBLE_SHAKE)
- * continue to use tumble.c — physics is only for the tap event.
+ * Minute and hour changes use tumble.c; physics is only for the throw.
  */
 
 #pragma once
@@ -27,14 +24,13 @@
 
 void physics_init(Layer *stage_layer,
                   Die *hour, Die *tens, Die *ones,
-                  GPoint hour_home, GPoint tens_home, GPoint ones_home,
                   GRect tray_bounds);
 void physics_deinit(void);
 
-/* Kicks off the throw. Each die's value is set to *_value before the
- * simulation starts. Random seeds are pulled from the system RNG. */
+/* Kicks off the throw; the dice settle on the given values, back at the
+ * positions they had when physics_init ran. */
 void physics_throw(int16_t hour_value, int16_t tens_value, int16_t ones_value);
 
-/* True while the throw is in progress. face_on_tap consults this to
- * suppress re-trigger while a throw is still settling. */
+/* True while a throw is in progress. physics owns the dice's position
+ * and orientation for that time. */
 bool physics_is_active(void);

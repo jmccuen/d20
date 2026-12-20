@@ -1,0 +1,184 @@
+/* Host-side mock of the Pebble runtime for tools/preview. See run.sh. */
+#include "pebble.h"
+#include <math.h>
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+#undef time
+#undef localtime
+
+FILE *g_out;
+static GColor s_fill, s_stroke, s_text;
+static int s_width = 1;
+static int s_ox, s_oy;   /* current layer origin (absolute) */
+
+GFont fonts_get_system_font(const char *key) { return key; }
+
+static void emit_pts(GPath *p) {
+  for (uint32_t i = 0; i < p->num_points; i++)
+    fprintf(g_out, " %d %d", p->points[i].x + p->offset.x + s_ox, p->points[i].y + p->offset.y + s_oy);
+  fputc('\n', g_out);
+}
+GPath *gpath_create(const GPathInfo *info) {
+  GPath *p = calloc(1, sizeof(GPath));
+  p->num_points = info->num_points;
+  p->points = malloc(sizeof(GPoint) * info->num_points);
+  memcpy(p->points, info->points, sizeof(GPoint) * info->num_points);
+  return p;
+}
+void gpath_destroy(GPath *p) { free(p->points); free(p); }
+void gpath_draw_filled(GContext *c, GPath *p) { fprintf(g_out, "POLY %d", s_fill.argb); emit_pts(p); }
+void gpath_draw_outline(GContext *c, GPath *p) { fprintf(g_out, "PLINE %d %d", s_stroke.argb, s_width); emit_pts(p); }
+
+void graphics_context_set_fill_color(GContext *c, GColor col) { s_fill = col; }
+void graphics_context_set_stroke_color(GContext *c, GColor col) { s_stroke = col; }
+void graphics_context_set_text_color(GContext *c, GColor col) { s_text = col; }
+void graphics_context_set_stroke_width(GContext *c, uint8_t w) { s_width = w; }
+void graphics_context_set_antialiased(GContext *c, bool aa) {}
+void graphics_context_set_compositing_mode(GContext *c, GCompOp op) {}
+void graphics_fill_rect(GContext *c, GRect r, uint16_t rad, GCornerMask m) {
+  fprintf(g_out, "RECT %d %d %d %d %d %d\n", s_fill.argb, r.origin.x + s_ox, r.origin.y + s_oy, r.size.w, r.size.h, m ? rad : 0);
+}
+void graphics_fill_circle(GContext *c, GPoint p, uint16_t r) { fprintf(g_out, "FCIRC %d %d %d %d\n", s_fill.argb, p.x + s_ox, p.y + s_oy, r); }
+void graphics_draw_circle(GContext *c, GPoint p, uint16_t r) { fprintf(g_out, "DCIRC %d %d %d %d %d\n", s_stroke.argb, s_width, p.x + s_ox, p.y + s_oy, r); }
+void graphics_draw_line(GContext *c, GPoint a, GPoint b) {
+  fprintf(g_out, "LINE %d %d %d %d %d %d\n", s_stroke.argb, s_width, a.x + s_ox, a.y + s_oy, b.x + s_ox, b.y + s_oy);
+}
+void graphics_draw_text(GContext *c, const char *t, GFont f, GRect r, GTextOverflowMode m, GTextAlignment a, GTextAttributes *at) {
+  fprintf(g_out, "TEXT %d %s %d %d %d %d %d %s\n", s_text.argb, f, r.origin.x + s_ox, r.origin.y + s_oy, r.size.w, r.size.h, a, t);
+}
+
+struct GBitmap { int res; GRect sub; GColor pal[16]; GColor *palp; int fmt; struct GBitmap *parent; };
+GBitmap *gbitmap_create_with_resource(uint32_t id) {
+  GBitmap *b = calloc(1, sizeof(GBitmap));
+  const MockRes *r = &s_mock_res[id];
+  b->res = id; b->sub = GRect(0, 0, r->w, r->h); b->fmt = r->fmt;
+  for (int i = 0; i < 16; i++) b->pal[i].argb = r->pal[i];
+  b->palp = b->pal;
+  return b;
+}
+GBitmap *gbitmap_create_as_sub_bitmap(GBitmap *p, GRect r) {
+  GBitmap *b = calloc(1, sizeof(GBitmap));
+  *b = *p; b->sub = r; b->parent = p; b->palp = p->palp;
+  return b;
+}
+void gbitmap_destroy(GBitmap *b) { free(b); }
+GRect gbitmap_get_bounds(const GBitmap *b) { return GRect(0, 0, b->sub.size.w, b->sub.size.h); }
+GBitmapFormat gbitmap_get_format(const GBitmap *b) { return (GBitmapFormat)b->fmt; }
+GColor *gbitmap_get_palette(const GBitmap *b) { return b->fmt >= 2 ? b->palp : NULL; }
+void graphics_draw_bitmap_in_rect(GContext *c, const GBitmap *b, GRect r) {
+  const MockRes *res = &s_mock_res[b->res];
+  fprintf(g_out, "BMP %s %d %d %d %d %d %d %d", res->file, b->sub.origin.x, b->sub.origin.y,
+          b->sub.size.w, b->sub.size.h, r.origin.x + s_ox, r.origin.y + s_oy, res->n);
+  for (int i = 0; i < res->n; i++) fprintf(g_out, " %d:%d", res->pal[i], b->palp[i].argb);
+  fputc('\n', g_out);
+}
+
+struct Layer { GRect frame; LayerUpdateProc proc; Layer *kids[8]; int nk; };
+Layer *layer_create(GRect f) { Layer *l = calloc(1, sizeof(Layer)); l->frame = f; return l; }
+void layer_destroy(Layer *l) { free(l); }
+void layer_set_update_proc(Layer *l, LayerUpdateProc p) { l->proc = p; }
+void layer_add_child(Layer *p, Layer *c) { p->kids[p->nk++] = c; }
+void layer_mark_dirty(Layer *l) {}
+GRect layer_get_bounds(const Layer *l) { return GRect(0, 0, l->frame.size.w, l->frame.size.h); }
+struct Window { Layer *root; GColor bg; };
+Layer *window_get_root_layer(const Window *w) { return w->root; }
+void window_set_background_color(Window *w, GColor c) { w->bg = c; }
+
+void mock_render_layer(Layer *l, int ox, int oy) {
+  ox += l->frame.origin.x; oy += l->frame.origin.y;
+  fprintf(g_out, "BEGIN %d %d %d %d\n", ox, oy, l->frame.size.w, l->frame.size.h);
+  s_ox = ox; s_oy = oy;
+  if (l->proc) l->proc(l, NULL);
+  fprintf(g_out, "END\n");
+  for (int i = 0; i < l->nk; i++) mock_render_layer(l->kids[i], ox, oy);
+}
+
+int32_t sin_lookup(int32_t a) { return (int32_t)lround(sin(a * 2 * M_PI / TRIG_MAX_ANGLE) * TRIG_MAX_RATIO); }
+int32_t cos_lookup(int32_t a) { return (int32_t)lround(cos(a * 2 * M_PI / TRIG_MAX_ANGLE) * TRIG_MAX_RATIO); }
+int32_t atan2_lookup(int16_t y, int16_t x) {
+  double r = atan2(y, x); if (r < 0) r += 2 * M_PI;
+  return (int32_t)lround(r * TRIG_MAX_ANGLE / (2 * M_PI)) % TRIG_MAX_ANGLE;
+}
+
+struct Animation { const AnimationImplementation *impl; void *ctx; uint32_t dur, delay; AnimationCurve curve;
+                   bool sched; uint32_t t; };
+#define MAX_ANIMS 32
+static Animation *s_anims[MAX_ANIMS];
+Animation *animation_create(void) { return calloc(1, sizeof(Animation)); }
+void animation_set_implementation(Animation *a, const AnimationImplementation *i) { a->impl = i; }
+void animation_set_handlers(Animation *a, AnimationHandlers h, void *ctx) { a->ctx = ctx; }
+void *animation_get_context(Animation *a) { return a->ctx; }
+void animation_set_duration(Animation *a, uint32_t ms) { a->dur = ms; }
+void animation_set_delay(Animation *a, uint32_t ms) { a->delay = ms; }
+void animation_set_curve(Animation *a, AnimationCurve c) { a->curve = c; }
+bool animation_schedule(Animation *a) {
+  for (int i = 0; i < MAX_ANIMS; i++) if (!s_anims[i]) { s_anims[i] = a; a->sched = true; a->t = 0;
+    if (a->impl->setup) a->impl->setup(a); return true; }
+  return false;
+}
+static void finish(int i, bool run_end) {
+  Animation *a = s_anims[i]; s_anims[i] = NULL;
+  if (a->impl->teardown) a->impl->teardown(a);
+  free(a);
+}
+bool animation_unschedule(Animation *a) {
+  for (int i = 0; i < MAX_ANIMS; i++) if (s_anims[i] == a) { finish(i, false); return true; }
+  return false;
+}
+static double curve(AnimationCurve c, double p) {
+  switch (c) {
+    case AnimationCurveEaseIn: return p * p * p;
+    case AnimationCurveEaseOut: return 1 - pow(1 - p, 3);
+    case AnimationCurveEaseInOut: return p < .5 ? 4 * p * p * p : 1 - pow(-2 * p + 2, 3) / 2;
+    default: return p;
+  }
+}
+/* Advance all animations by dt ms; returns number still running. */
+int mock_anim_step(uint32_t dt) {
+  int live = 0;
+  for (int i = 0; i < MAX_ANIMS; i++) {
+    Animation *a = s_anims[i]; if (!a) continue;
+    a->t += dt;
+    if (a->t < a->delay) { live++; continue; }
+    double p = a->dur ? (double)(a->t - a->delay) / a->dur : 1;
+    if (p >= 1) { a->impl->update(a, ANIMATION_NORMALIZED_MAX); finish(i, true); continue; }
+    a->impl->update(a, (AnimationProgress)(curve(a->curve, p) * ANIMATION_NORMALIZED_MAX));
+    live++;
+  }
+  return live;
+}
+
+AppTimer *app_timer_register(uint32_t ms, AppTimerCallback cb, void *d) { return (AppTimer *)1; }
+void app_timer_cancel(AppTimer *t) {}
+
+int g_steps = 4287, g_dist = 3120, g_sleep = 6 * 3600 + 720;
+HealthValue health_service_sum_today(HealthMetric m) {
+  return m == HealthMetricStepCount ? g_steps : m == HealthMetricWalkedDistanceMeters ? g_dist : g_sleep;
+}
+HealthValue health_service_peek_current_value(HealthMetric m) { return 72; }
+HealthActivityMask health_service_peek_current_activities(void) { return 0; }
+
+struct DictionaryIterator { Tuple *t[8]; int n; };
+Tuple *dict_find(const DictionaryIterator *it, uint32_t key) {
+  for (int i = 0; i < it->n; i++) if (it->t[i]->key == key) return it->t[i];
+  return NULL;
+}
+DictionaryIterator *mock_dict(int n, const uint32_t *keys, const char **vals) {
+  DictionaryIterator *d = calloc(1, sizeof(*d));
+  for (int i = 0; i < n; i++) {
+    Tuple *t = calloc(1, sizeof(Tuple) + 16);
+    t->key = keys[i]; t->type = TUPLE_CSTRING; strcpy(t->value->cstring, vals[i]); t->length = strlen(vals[i]) + 1;
+    d->t[d->n++] = t;
+  }
+  return d;
+}
+
+bool persist_exists(uint32_t key) { return false; }
+int persist_read_data(uint32_t key, void *buf, size_t n) { return 0; }
+int persist_write_data(uint32_t key, const void *buf, size_t n) { return (int)n; }
+size_t heap_bytes_free(void) { return 50000; }
+
+struct tm g_tm;
+time_t mock_time(time_t *t) { return 1000; }
+struct tm *mock_localtime(const time_t *t) { return &g_tm; }

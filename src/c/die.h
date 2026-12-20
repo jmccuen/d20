@@ -1,10 +1,15 @@
 /*
  * die.h — single die abstraction.
  *
- * die_draw routes to dice3d.c for both tumbling and settled states (the
- * settled draw is just a tumble at zero net rotation). Phase 4 swaps the
- * body for graphics_draw_rotated_bitmap against per-value sprites; no
- * other file changes.
+ * A die is a position, a size, a face value and an orientation. The
+ * orientation is a 3x3 rotation matrix (model space -> camera space) in
+ * Q14 fixed point. At rest it is the "rest pose" for the die's value:
+ * that face flat-on to the camera with its numeral upright. tumble.c and
+ * physics.c overwrite it every frame while they animate the die, and
+ * set `moving` so the renderer knows no face is the settled one yet.
+ *
+ * Always change the value through die_set_value() (or let an animation
+ * do it) so value and orientation stay in step.
  */
 
 #pragma once
@@ -12,22 +17,32 @@
 #include <pebble.h>
 
 typedef enum {
-  DIE_HOUR,   /* 1..12; rendered as a D12 dodecahedron        */
-  DIE_TENS,   /* 0..5;  rendered as a D10 trapezohedron (00..50) */
-  DIE_ONES,   /* 0..9;  rendered as a D10 trapezohedron (0..9)   */
+  DIE_HOUR,   /* 1..12; rendered as a D12 dodecahedron           */
+  DIE_TENS,   /* 0..5;  rendered as a D10 trapezohedron           */
+  DIE_ONES,   /* 0..9;  rendered as a D10 trapezohedron           */
 } DieType;
+
+/* Row-major rotation matrix, 16384 = 1.0. */
+typedef struct {
+  int16_t m[9];
+} DieMat;
 
 typedef struct {
   GPoint   center;     /* layer-local coordinates */
-  int16_t  radius;
-  int16_t  value;      /* face value to display when settled */
+  int16_t  radius;     /* circumradius in px */
+  int16_t  value;      /* face value shown when settled */
   DieType  type;
-  bool     flash;      /* one-frame palette swap on tumble settle  */
-  bool     tumbling;   /* true → numeral cycles with front face;
-                          false → numeral shows die->value         */
-  int32_t  rot_x;      /* 3D Euler angles. Zero at settle.         */
-  int32_t  rot_y;
-  int32_t  rot_z;
+  bool     moving;     /* true while an animation drives `orient` */
+  DieMat   orient;
 } Die;
 
+void die_init(Die *die, DieType type, GPoint center, int16_t radius,
+              int16_t value);
+
+/* Snap to `value`: rest pose, not moving. */
+void die_set_value(Die *die, int16_t value);
+
+/* Two passes so a die's shadow never lands on top of another die:
+ * draw every shadow first, then every die. */
+void die_draw_shadow(GContext *ctx, const Die *die);
 void die_draw(GContext *ctx, const Die *die);

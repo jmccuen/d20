@@ -21,20 +21,18 @@
  */
 
 #include "journey.h"
-
-#define COLOR_TRAIL    PBL_IF_COLOR_ELSE(GColorWindsorTan,       GColorDarkGray)
-#define COLOR_INK      GColorBlack
-#define COLOR_LABEL    GColorBlack
+#include "theme.h"
 
 #define TRAIL_MAX             10000  /* fixed-point denominator for token_p_* */
 #define SLIDE_STEP_MS         600    /* step-update tween */
 #define SLIDE_SLEEP_MS        1200   /* walk-to-camp / depart-camp */
 
-/* Sine-wave trail geometry, in info-layer-local coordinates. */
-#define TRAIL_X_START   22
-#define TRAIL_X_END    130     /* cuts off before the torch on the right */
-#define TRAIL_MIDLINE   38
-#define TRAIL_AMP        8
+/* Sine-wave trail geometry, in info-layer-local coordinates. The trail
+ * starts right of the heart column and stops short of the torch. */
+#define TRAIL_X_START   54
+#define TRAIL_X_END    140
+#define TRAIL_MIDLINE   40
+#define TRAIL_AMP        7
 
 static struct {
   Layer    *layer;
@@ -246,18 +244,6 @@ static int16_t sine_y(int16_t x) {
   return (int16_t)(TRAIL_MIDLINE + (s * TRAIL_AMP) / TRIG_MAX_RATIO);
 }
 
-/* "245" for sub-1k, "1.2k" / "12.3k" for thousands. */
-static void format_steps(int32_t steps, char *buf, size_t buf_size) {
-  if (steps < 0) steps = 0;
-  if (steps < 1000) {
-    snprintf(buf, buf_size, "%ld", (long)steps);
-  } else {
-    int32_t tenths = steps / 100;     /* e.g. 1234 → 12 → "1.2k" */
-    snprintf(buf, buf_size, "%ld.%ldk",
-             (long)(tenths / 10), (long)(tenths % 10));
-  }
-}
-
 /* "—" when no sleep data yet today, otherwise "6.2h". Reads the
  * cumulative seconds pushed in by face_on_tick's HealthService poll. */
 static void format_sleep_hours(char *buf, size_t buf_size) {
@@ -275,7 +261,7 @@ static void format_sleep_hours(char *buf, size_t buf_size) {
 static void draw_trail(GContext *ctx, bool sleeping) {
   /* Dashed sine wave from TRAIL_X_START to TRAIL_X_END. During sleep
    * we widen the gaps so the trail reads as muted/inactive. */
-  graphics_context_set_stroke_color(ctx, COLOR_TRAIL);
+  graphics_context_set_stroke_color(ctx, theme_color(THEME_TRAIL));
   graphics_context_set_stroke_width(ctx, 2);
   const int16_t period = sleeping ? 10 : 6;
   const int16_t seglen = 3;
@@ -299,48 +285,39 @@ static void draw_camp(GContext *ctx) {
   /* Sleep hours under the camp. */
   char buf[8];
   format_sleep_hours(buf, sizeof(buf));
-  graphics_context_set_text_color(ctx, COLOR_LABEL);
+  graphics_context_set_text_color(ctx, theme_color(THEME_INK));
   graphics_draw_text(ctx, buf,
     fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-    GRect(cx - 18, TRAIL_MIDLINE + 12, 36, 14),
-    GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+    GRect(cx - 18, TRAIL_MIDLINE + 8, 36, 16),
+    GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 
-static void draw_cloud_and_temp(GContext *ctx, GRect bounds,
-                                int16_t temp, bool is_f) {
-  if (!s_cloud) return;
-  /* Cloud centred horizontally on the screen (not the trail) so it
-   * reads as a separate weather panel rather than another trail
-   * marker. */
-  int16_t cx = bounds.size.w / 2;
-  int16_t cy = 12;
-  graphics_context_set_compositing_mode(ctx, GCompOpSet);
-  graphics_draw_bitmap_in_rect(ctx, s_cloud,
-    GRect(cx - CLOUD_W / 2, cy - CLOUD_H / 2, CLOUD_W, CLOUD_H));
+#define TRAIL_CENTER_X ((TRAIL_X_START + TRAIL_X_END) / 2)
 
-  /* Temperature centred inside the cloud — "28°". Unit selection
-   * (C/F) is deferred until settings ship. */
-  (void)is_f;
-  char buf[8];
-  snprintf(buf, sizeof(buf), "%d\xc2\xb0", temp);
-  graphics_context_set_text_color(ctx, COLOR_INK);
-  graphics_draw_text(ctx, buf,
+static void draw_cloud_and_temp(GContext *ctx, const char *temp) {
+  /* Cloud over the middle of the trail, temperature inside it. The
+   * cloud art is white with a black rim, so its text is always black. */
+  int16_t cx = TRAIL_CENTER_X;
+  int16_t cy = 15;
+  if (s_cloud) {
+    graphics_context_set_compositing_mode(ctx, GCompOpSet);
+    graphics_draw_bitmap_in_rect(ctx, s_cloud,
+      GRect(cx - CLOUD_W / 2, cy - CLOUD_H / 2, CLOUD_W, CLOUD_H));
+  }
+  graphics_context_set_text_color(ctx, GColorBlack);
+  graphics_draw_text(ctx, temp,
     fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-    GRect(cx - 16, cy - 9, 32, 16),
-    GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+    GRect(cx - 16, cy - 8, 32, 16),
+    GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 
-static void draw_step_count(GContext *ctx, GRect bounds) {
-  /* Numeric step count centred horizontally on the screen, sitting
-   * just below the trail's vertical midline. */
-  char buf[8];
-  format_steps(s_j.steps, buf, sizeof(buf));
-  int16_t cx = bounds.size.w / 2;
-  graphics_context_set_text_color(ctx, COLOR_LABEL);
-  graphics_draw_text(ctx, buf,
-    fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-    GRect(cx - 24, TRAIL_MIDLINE + 12, 48, 14),
-    GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+static void draw_trail_label(GContext *ctx, const char *label) {
+  /* The headline stat: below the middle of the trail, in the big font. */
+  graphics_context_set_text_color(ctx, theme_color(THEME_INK));
+  graphics_draw_text(ctx, label,
+    fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+    GRect(TRAIL_CENTER_X - 30, TRAIL_MIDLINE + 6, 60, 22),
+    GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 
 static void draw_trail_end(GContext *ctx) {
@@ -355,10 +332,9 @@ static void draw_trail_end(GContext *ctx) {
   };
   GPathInfo info = { 3, tri };
   GPath *p = gpath_create(&info);
-  graphics_context_set_fill_color(ctx,
-    PBL_IF_COLOR_ELSE(GColorDarkCandyAppleRed, GColorDarkGray));
+  graphics_context_set_fill_color(ctx, theme_color(THEME_ACCENT));
   gpath_draw_filled(ctx, p);
-  graphics_context_set_stroke_color(ctx, COLOR_INK);
+  graphics_context_set_stroke_color(ctx, theme_color(THEME_INK));
   graphics_context_set_stroke_width(ctx, 1);
   gpath_draw_outline(ctx, p);
   gpath_destroy(p);
@@ -402,7 +378,7 @@ static void draw_mage(GContext *ctx, bool sleeping) {
   graphics_draw_bitmap_in_rect(ctx, frame, dest);
 
   if (sleeping) {
-    graphics_context_set_text_color(ctx, COLOR_INK);
+    graphics_context_set_text_color(ctx, theme_color(THEME_INK));
     graphics_draw_text(ctx, "Z",
       fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
       GRect(mx + 8, my - 22, 10, 14),
@@ -413,11 +389,12 @@ static void draw_mage(GContext *ctx, bool sleeping) {
 /* --- Composition -------------------------------------------------------- */
 
 void journey_draw(GContext *ctx, GRect bounds,
-                  int16_t weather_temp, bool weather_is_f) {
+                  const char *temp_label, const char *trail_label) {
+  (void)bounds;
   draw_trail(ctx, s_j.sleeping);
   draw_trail_end(ctx);
   draw_camp(ctx);
-  draw_cloud_and_temp(ctx, bounds, weather_temp, weather_is_f);
-  draw_step_count(ctx, bounds);
+  draw_cloud_and_temp(ctx, temp_label);
+  draw_trail_label(ctx, trail_label);
   draw_mage(ctx, s_j.sleeping);
 }

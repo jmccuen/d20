@@ -15,6 +15,11 @@
 void widgets_init(void);
 void widgets_deinit(void);
 
+/* Re-applies theme colours to the palettised art (banner, familiar) and
+ * loads the chosen familiar sprite (a Familiar value from settings.h).
+ * Call after theme_set() and whenever settings change. */
+void widgets_apply_theme(uint8_t familiar);
+
 void widgets_draw_ribbon(GContext *ctx, GRect bounds,
                          int16_t day_of_year, const char *date_str,
                          bool bluetooth);
@@ -22,6 +27,6 @@ void widgets_draw_ribbon(GContext *ctx, GRect bounds,
 /* Heart with BPM rendered inside it. `at` is the heart's centre. */
 void widgets_draw_heart(GContext *ctx, GPoint at, int16_t heart_rate);
 
-/* Big torch sprite (64×64) with battery % inside the flame. `at` is
- * the centre of the sprite. */
+/* Big torch sprite (64x64) with the battery percentage over the handle.
+ * `at` is the centre of the sprite. */
 void widgets_draw_torch(GContext *ctx, GPoint at, uint8_t battery_pct);

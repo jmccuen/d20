@@ -1,12 +1,19 @@
 /*
  * index.js — PebbleKit JS for the Initiative watchface.
  *
+ * Settings: Clay builds the config page from config.js and sends the
+ * chosen values to the watch itself when the page is saved.
+ *
  * Fetches current weather from Open-Meteo (no API key required) using
  * the phone's geolocation and forwards the temperature to the watch
  * via AppMessage. Fires on launch and re-fetches every 30 minutes
  * while the watchface is active. The JS context dies when the
  * watchface is dismissed, so on next launch we fetch again.
  */
+
+var Clay = require('pebble-clay');
+var clayConfig = require('./config');
+var clay = new Clay(clayConfig);
 
 var WEATHER_REFRESH_MS = 30 * 60 * 1000;
 

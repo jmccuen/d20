@@ -1,24 +1,13 @@
 /*
- * dice3d.h — procedural 3D polyhedron renderer for tumbling dice.
+ * dice3d.h — procedural 3D polyhedron renderer and the rotation helpers
+ * the animation modules share.
  *
- * During FULL / QUICK tumbles, die.c routes the draw call here. We
- * transform a small vertex table by an Euler-angle rotation matrix,
- * orthographically project to screen, backface-cull via 2D signed area,
- * flat-shade each visible face with a 4-step palette ramp, and draw the
- * face value as text at the projected centroid of the most front-facing
- * face.
+ *   DIE_HOUR        -> regular dodecahedron (D12), 20 vertices, 12 faces
+ *   DIE_TENS/ONES   -> pentagonal trapezohedron (D10), 12 vertices, 10 faces
  *
- * No 3D depth buffer needed: convex polyhedra with backface culling have
- * no overdraw between front-facing faces, so order of drawing doesn't
- * matter visually.
- *
- * Supported polyhedra (selected by die->type):
- *   DIE_HOUR        → regular dodecahedron (D12), 20 vertices, 12 faces
- *   DIE_TENS/ONES   → pentagonal trapezohedron (D10), 12 vertices, 10 faces
- *
- * The hard-cut to settled rendering happens in tumble.c when the
- * animation ends — it clears Die.tumbling and zeros rot_x/y/z, so the
- * next draw goes back to die.c's settled procedural pentagon/kite.
+ * Rotations are DieMat (Q14, model -> camera). Camera space is x right,
+ * y up, z toward the viewer. Angles are Pebble trig units
+ * (TRIG_MAX_ANGLE = one turn). Axes are Q14 unit vectors.
  */
 
 #pragma once
@@ -26,4 +15,19 @@
 #include <pebble.h>
 #include "die.h"
 
+/* Orientation that shows `value` flat-on with its numeral upright. */
+void dice3d_rest_pose(DieType type, int16_t value, DieMat *out);
+
+/* out = Rot(axis, angle) * base. `out` may alias `base`. */
+void dice3d_rotate(const int16_t axis[3], int32_t angle,
+                   const DieMat *base, DieMat *out);
+
+/* Finds the single rotation that carries `to` onto `from`:
+ *   from == Rot(axis, angle) * to,  angle in [0, half a turn].
+ * Animating the angle down to zero therefore rolls a die from the
+ * orientation `from` into `to` along the shortest path. */
+void dice3d_delta(const DieMat *from, const DieMat *to,
+                  int16_t axis[3], int32_t *angle);
+
+void dice3d_draw_shadow(GContext *ctx, const Die *die);
 void dice3d_draw(GContext *ctx, const Die *die);

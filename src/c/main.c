@@ -26,9 +26,8 @@ static void health_handler(HealthEventType event, void *context) {
 }
 #endif
 
-/* accel_tap is a stand-in for "wrist-raise / tap-to-roll" until Phase 1
- * upgrades to a continuous accel_data subscription with proper gesture
- * detection. */
+/* accel_tap stands in for "wrist-raise / tap-to-roll" until a
+ * continuous accel_data subscription with gesture detection lands. */
 static void tap_handler(AccelAxisType axis, int32_t direction) {
   face_on_tap(axis, direction);
 }
@@ -37,12 +36,14 @@ static void connection_handler(bool connected) {
   face_on_bluetooth(connected);
 }
 
-/* AppMessage inbox — pkjs pushes weather via WEATHER_TEMP. */
+/* AppMessage inbox — pkjs pushes weather via WEATHER_TEMP, and the
+ * config page pushes settings under their own keys. */
 static void inbox_received(DictionaryIterator *iter, void *context) {
   Tuple *temp_t = dict_find(iter, MESSAGE_KEY_WEATHER_TEMP);
   if (temp_t) {
     face_on_weather((int16_t)temp_t->value->int32);
   }
+  face_on_settings(iter);
 }
 
 static void inbox_dropped(AppMessageResult reason, void *context) {
@@ -84,11 +85,11 @@ static void prv_init(void) {
   }
 #endif
 
-  /* AppMessage subscription for weather updates from pkjs. Small
-   * buffers — we currently send a single int per message. */
+  /* AppMessage: weather from pkjs and settings from the config page.
+   * The inbox has room for every setting in one message. */
   app_message_register_inbox_received(inbox_received);
   app_message_register_inbox_dropped(inbox_dropped);
-  app_message_open(64, 64);
+  app_message_open(256, 64);
 
   /* Push current state so layers render with real data on first paint. */
   face_on_battery(battery_state_service_peek());

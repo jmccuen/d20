@@ -1,26 +1,32 @@
 """
-gen_dice.py — generate vetted vertex/face tables for src/c/dice3d.c.
+gen_dice.py — generate the polyhedron tables used by src/c/dice3d.c.
 
-Produces two polyhedra, each in two forms (canonical and pre-rotated to
-sit a face dead-on at rest_x = rest_y = rest_z = 0):
+Writes src/c/dice_tables.h (do not hand-edit that file; re-run this).
 
   D12 — regular dodecahedron, 20 verts, 12 pentagonal faces, values 1..12
         with opposite-pair faces summing to 13.
   D10 — pentagonal trapezohedron, 12 verts, 10 kite faces, values 0..9.
 
-Both tables are emitted as C99 source ready to paste into dice3d.c.
 Vertex coords are scaled so the circumradius = UNIT_FP (4096) and quantized
-to int16 — the same convention as the rest of dice3d.c.
+to int16. Besides vertices and CCW face loops, every face carries a frame:
 
-The script also validates:
-  - All pentagon edges have the same length (within int-quantization slack).
-  - All kite edges sit in one of two length classes (long edges from the
-    apex; short edges along the belt).
-  - Faces are convex and planar.
-  - Vertex ordering is CCW when viewed from outside the polyhedron.
+  normal  unit outward normal        (shading; rest pose looks down it)
+  center  numeral anchor on the face (incircle centre)
+  right / up   in-plane unit axes    (numeral orientation)
+
+The rest pose for a value is the rotation whose rows are (right, up,
+normal) of that value's face: it turns the face flat-on to the camera
+with its numeral upright. dice3d.c builds that matrix at runtime from the
+frame, so there are no per-value angle tables any more.
+
+Validated here:
+  - All pentagon edges have the same length.
+  - Kite edges fall in two length classes; kite faces are planar.
+  - Every face loop is CCW seen from outside, and every directed edge
+    a->b has exactly one matching b->a in a neighbouring face. dice3d.c
+    relies on that to tell silhouette edges from interior ones.
   - Opposite pairs sum to 13 (D12).
-  - After pre-rotation the chosen face's centroid lies on +z and its
-    vertices share a common z value.
+  - Each frame is orthonormal and right-handed.
 
 Run: `python tools/gen_dice.py` from the repo root.
 """
@@ -28,6 +34,7 @@ Run: `python tools/gen_dice.py` from the repo root.
 from __future__ import annotations
 
 import math
+import os
 from dataclasses import dataclass
 
 
@@ -315,190 +322,151 @@ def validate_d10(verts: list[Vec3], faces: list[tuple[list[int], int]]) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Pre-rotation: orient face 0 dead-on at +z
+# Winding / adjacency validation (both polyhedra)
 # ---------------------------------------------------------------------------
 
-def rest_rotation_for_face(verts: list[Vec3], face_indices: list[int]) -> tuple[float, float]:
-    """Return (theta_x, theta_y) such that applying Rx(theta_x) then Ry(theta_y)
-    rotates the face's *centroid* onto +z.
-
-    For a regular pentagon (D12) the centroid lies on the outward normal, so
-    centroid- and normal-alignment give the same answer. For an asymmetric
-    kite (D10 trapezohedron) they differ — centroid-alignment keeps the
-    face's center at the screen center (where the numeral wants to sit),
-    at the cost of a small tilt away from perfectly perpendicular.
-
-    Order matches rotate_vertex() in dice3d.c which does Rx then Ry then Rz.
-    """
-    centroid = Vec3(0, 0, 0)
-    for i in face_indices:
-        centroid = centroid + verts[i]
-    centroid = centroid * (1.0 / len(face_indices))
-    target = centroid.normalized()
-
-    # Apply Rx(theta_x) to zero out the y component.
-    # After Rx: y' = cos(tx)*y - sin(tx)*z, want y' = 0 → tan(tx) = y/z.
-    tx = math.atan2(target.y, target.z)
-    rxn = rx(target, tx)
-    # rxn.y should now be ~0; rxn.z should be positive (= sqrt(y^2 + z^2)).
-
-    # Apply Ry(theta_y) to zero out the x component.
-    # After Ry: x' = cos(ty)*x + sin(ty)*z, want x' = 0 → tan(ty) = -x/z.
-    ty = math.atan2(-rxn.x, rxn.z)
-    final = ry(rxn, ty)
-    assert abs(final.x) < 1e-12 and abs(final.y) < 1e-12 and final.z > 0, \
-        f"rest-rotation failed: {final}"
-    return tx, ty
+def validate_winding(name: str, verts: list[Vec3], faces: list[tuple[list[int], int]]) -> None:
+    directed = set()
+    for indices, value in faces:
+        n = len(indices)
+        # CCW seen from outside: the loop normal must point away from origin.
+        a, b, c = (verts[indices[0]], verts[indices[1]], verts[indices[2]])
+        loop_n = (b - a).cross(c - a)
+        assert loop_n.dot(a) > 0, f"{name} face {value} is wound clockwise"
+        for k in range(n):
+            e = (indices[k], indices[(k + 1) % n])
+            assert e not in directed, f"{name} directed edge {e} appears twice"
+            directed.add(e)
+    for (a, b) in directed:
+        assert (b, a) in directed, f"{name} edge {a}->{b} has no reverse twin"
+    print(f"  {name}: {len(directed) // 2} edges, all faces CCW, every edge twinned")
 
 
-def rad_to_trig(rad: float) -> int:
-    """Convert radians to Pebble TRIG_MAX_ANGLE units (65536 per full circle).
-    The result is wrapped into [-32768, 32767] which works with sin_lookup /
-    cos_lookup (they're periodic).
-    """
-    return int(round(rad / (2.0 * math.pi) * 65536)) & 0xFFFF
+# ---------------------------------------------------------------------------
+# Face frames
+# ---------------------------------------------------------------------------
+
+# Which way a D10 numeral reads: True puts the kite's sharp (pole) corner
+# at the top of the digit.
+D10_APEX_UP = False
 
 
-def per_value_rotations(
-    verts: list[Vec3], faces: list[tuple[list[int], int]]
-) -> dict[int, tuple[float, float]]:
-    """Compute the (theta_x, theta_y) needed to bring each labeled face
-    onto +z. The values are stored keyed by face.value so the runtime can
-    look up `rest_rotation[die->value]` without an extra value→index map.
-
-    For a value whose face is already at +z (face 0, by construction in
-    the pre-rotated vertex table), the result is (0, 0).
-    """
-    result: dict[int, tuple[float, float]] = {}
-    for face_indices, value in faces:
-        tx, ty = rest_rotation_for_face(verts, face_indices)
-        result[value] = (tx, ty)
-    return result
+def point_line_dist(p: Vec3, a: Vec3, b: Vec3) -> float:
+    d = (b - a).normalized()
+    w = p - a
+    return (w - d * w.dot(d)).length()
 
 
-def apply_pre_rotation(verts: list[Vec3], tx: float, ty: float) -> list[Vec3]:
-    return [ry(rx(v, tx), ty) for v in verts]
+def frame_d12(verts, indices):
+    """(normal, center, right, up, inradius) for a regular pentagon face."""
+    c = Vec3(0, 0, 0)
+    for i in indices:
+        c = c + verts[i]
+    c = c * (1.0 / len(indices))
+    n = c.normalized()
+    up = (verts[indices[0]] - c).normalized()
+    right = up.cross(n)
+    inr = point_line_dist(c, verts[indices[0]], verts[indices[1]])
+    return n, c, right, up, inr
+
+
+def frame_d10(verts, indices):
+    """Frame for a kite face. The anchor is the kite's incircle centre,
+    found by bisection along the symmetry axis (apex -> far corner)."""
+    pos = next(k for k, i in enumerate(indices) if i in (0, 1))
+    apex = verts[indices[pos]]
+    side = verts[indices[(pos + 1) % 4]]
+    far = verts[indices[(pos + 2) % 4]]
+    n = face_normal(verts, indices).normalized()
+    lo, hi = 0.0, 1.0
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        p = apex + (far - apex) * mid
+        if point_line_dist(p, apex, side) < point_line_dist(p, side, far):
+            lo = mid
+        else:
+            hi = mid
+    center = apex + (far - apex) * lo
+    inr = point_line_dist(center, apex, side)
+    up = (apex - far).normalized()
+    if not D10_APEX_UP:
+        up = up * -1.0
+    right = up.cross(n)
+    return n, center, right, up, inr
+
+
+def check_frame(name, value, n, c, right, up):
+    for a, b in ((n, right), (n, up), (right, up)):
+        assert abs(a.dot(b)) < 1e-9, f"{name} face {value}: frame not orthogonal"
+    assert (right.cross(up) - n).length() < 1e-9, f"{name} face {value}: frame not right-handed"
 
 
 # ---------------------------------------------------------------------------
 # Emit C source
 # ---------------------------------------------------------------------------
 
-def emit_table(name: str, qverts: list[tuple[int, int, int]]) -> str:
-    lines = [f"static const Vec3 {name}[{len(qverts)}] = {{"]
-    for i, (x, y, z) in enumerate(qverts):
-        lines.append(f"  {{ {x:5d}, {y:5d}, {z:5d} }}, /* {i:2d} */")
-    lines.append("};")
-    return "\n".join(lines)
+def q(v: Vec3, scale: float) -> str:
+    return "{ %5d, %5d, %5d }" % (round(v.x * scale), round(v.y * scale), round(v.z * scale))
 
 
-def emit_d12_faces(faces: list[tuple[list[int], int]]) -> str:
-    lines = ["static const Face d12_faces[12] = {"]
+def emit(prefix, verts, faces, frame_fn):
+    rmax = max(v.length() for v in verts)
+    s = UNIT_FP / rmax
+    out = [f"static const DVec {prefix}_verts[{len(verts)}] = {{"]
+    for i, v in enumerate(verts):
+        out.append(f"  {q(v, s)}, /* {i:2d} */")
+    out.append("};")
+    out.append("")
+    out.append(f"static const DFace {prefix}_faces[{len(faces)}] = {{")
+    inr_q = None
     for indices, value in faces:
+        n, c, right, up, inr = frame_fn(verts, indices)
+        check_frame(prefix, value, n, c, right, up)
         idx = ", ".join(f"{i:2d}" for i in indices)
-        lines.append(f"  {{ {{ {idx} }}, 5, {value:2d} }},")
-    lines.append("};")
-    return "\n".join(lines)
+        out.append(f"  {{ {{ {idx} }}, {len(indices)}, {value:2d},")
+        out.append(f"    {q(n, UNIT_FP)}, {q(c, s)},")
+        out.append(f"    {q(right, UNIT_FP)}, {q(up, UNIT_FP)} }},")
+        inr_q = round(inr * s)
+    out.append("};")
+    out.append("")
+    out.append(f"/* Face incircle radius (same units as the vertices). */")
+    out.append(f"#define {prefix.upper()}_FACE_INRADIUS {inr_q}")
+    return "\n".join(out)
 
-
-def emit_d10_faces(faces: list[tuple[list[int], int]]) -> str:
-    lines = ["static const Face d10_faces[10] = {"]
-    for indices, value in faces:
-        idx = ", ".join(f"{i:2d}" for i in indices)
-        lines.append(f"  {{ {{ {idx} }}, 4, {value} }},")
-    lines.append("};")
-    return "\n".join(lines)
-
-
-def emit_rotation_table(
-    name: str,
-    rotations: dict[int, tuple[float, float]],
-    size: int,
-    axis: int,  # 0 = rx, 1 = ry
-) -> str:
-    axis_name = ("rx", "ry")[axis]
-    lines = [f"static const int32_t {name}[{size}] = {{"]
-    for v in range(size):
-        if v in rotations:
-            val = rad_to_trig(rotations[v][axis])
-            lines.append(f"  {val:7d}, /* [{v:2d}] {axis_name} */")
-        else:
-            lines.append(f"        0, /* [{v:2d}] unused (value not on this die) */")
-    lines.append("};")
-    return "\n".join(lines)
-
-
-# ---------------------------------------------------------------------------
-# Driver
-# ---------------------------------------------------------------------------
 
 def main() -> None:
     print("Building D12...")
     d12_verts, d12_faces = build_d12()
     validate_d12(d12_verts, d12_faces)
+    validate_winding("D12", d12_verts, d12_faces)
 
     print("Building D10...")
     d10_verts, d10_faces = build_d10()
     validate_d10(d10_verts, d10_faces)
+    validate_winding("D10", d10_verts, d10_faces)
 
-    print()
-    print("Computing pre-rotations to put face 0 dead-on at +z...")
-    d12_tx, d12_ty = rest_rotation_for_face(d12_verts, d12_faces[0][0])
-    print(f"  D12: Rx({math.degrees(d12_tx):+.4f}°)  Ry({math.degrees(d12_ty):+.4f}°)")
-    d12_rotated = apply_pre_rotation(d12_verts, d12_tx, d12_ty)
-
-    d10_tx, d10_ty = rest_rotation_for_face(d10_verts, d10_faces[0][0])
-    print(f"  D10: Rx({math.degrees(d10_tx):+.4f}°)  Ry({math.degrees(d10_ty):+.4f}°)")
-    d10_rotated = apply_pre_rotation(d10_verts, d10_tx, d10_ty)
-
-    # Sanity-check: face 0 of each polyhedron should have its centroid on
-    # +z after pre-rotation (xy ≈ 0). For D12 (regular pentagon) all face
-    # vertices also share the same z (perpendicular to camera). For D10
-    # (kite) the centroid sits on +z but vertices are not coplanar in z —
-    # the face is tilted slightly so the *center* is at screen center.
-    for name, rverts, face_indices in [
-        ("D12", d12_rotated, d12_faces[0][0]),
-        ("D10", d10_rotated, d10_faces[0][0]),
-    ]:
-        zs = [rverts[i].z for i in face_indices]
-        cx = sum(rverts[i].x for i in face_indices) / len(face_indices)
-        cy = sum(rverts[i].y for i in face_indices) / len(face_indices)
-        spread = max(zs) - min(zs)
-        print(f"  {name} face 0 after rotation: z={zs[0]:.6f}, spread {spread:.2e}, centroid xy=({cx:.2e}, {cy:.2e})")
-
-    # Quantize. Both polyhedra share UNIT_FP = 4096 = max-circumradius.
-    d12_q = quantize(d12_rotated)
-    d10_q = quantize(d10_rotated)
-
-    print()
-    print("=" * 72)
-    print("Paste into src/c/dice3d.c (replace the existing tables):")
-    print("=" * 72)
-    print()
-    print("/* ---- D12: regular dodecahedron --------------------------------- */")
-    print(emit_table("d12_verts", d12_q))
-    print()
-    print(emit_d12_faces(d12_faces))
-    print()
-    print("/* ---- D10: pentagonal trapezohedron ------------------------------ */")
-    print(emit_table("d10_verts", d10_q))
-    print()
-    print(emit_d10_faces(d10_faces))
-
-    print()
-    print("/* ---- Per-value rest rotations ---------------------------------- */")
-    print("/* Indexed by die->value. Rotation order is Rx then Ry (matching")
-    print(" * rotate_vertex), no rz component — the face-around-z orientation")
-    print(" * isn't enforced; each value lands at whatever orientation the")
-    print(" * shortest centroid-onto-z rotation produces. */")
-    d12_per = per_value_rotations(d12_rotated, d12_faces)
-    d10_per = per_value_rotations(d10_rotated, d10_faces)
-    # D12 values are 1..12, so we need a 13-entry table (slot 0 unused).
-    print(emit_rotation_table("d12_value_rx", d12_per, 13, axis=0))
-    print(emit_rotation_table("d12_value_ry", d12_per, 13, axis=1))
-    # D10 values are 0..9.
-    print(emit_rotation_table("d10_value_rx", d10_per, 10, axis=0))
-    print(emit_rotation_table("d10_value_ry", d10_per, 10, axis=1))
+    text = "\n".join([
+        "/*",
+        " * dice_tables.h — GENERATED by tools/gen_dice.py. Do not edit by hand;",
+        " * change the generator and re-run it.",
+        " *",
+        " * Included only by dice3d.c, which defines DVec and DFace first.",
+        " * Coordinates use 4096 = 1.0 (the circumradius). Normals and frame",
+        " * axes are unit vectors in the same scale.",
+        " */",
+        "",
+        "/* ---- D12: regular dodecahedron ---------------------------------- */",
+        emit("d12", d12_verts, d12_faces, frame_d12),
+        "",
+        "/* ---- D10: pentagonal trapezohedron ------------------------------ */",
+        emit("d10", d10_verts, d10_faces, frame_d10),
+        "",
+    ])
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                        "..", "src", "c", "dice_tables.h")
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    print(f"Wrote {os.path.normpath(path)}")
 
 
 if __name__ == "__main__":

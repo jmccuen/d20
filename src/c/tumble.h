@@ -1,23 +1,20 @@
 /*
- * tumble.h — per-die animation state.
+ * tumble.h — in-place roll of one die from its current face to a new one.
  *
- * A TumbleHandle binds a Die + its Layer to a Pebble Animation. While the
- * animation is scheduled, an internal update procedure drives Die.rot_x/y/z
- * (3D spin for FULL/QUICK; an axial wobble on rot_z for SHAKE), Die.value
- * (settled face), Die.tumbling (numeral source switch in dice3d), and
- * Die.flash (one-frame palette highlight on settle), marking the layer
- * dirty each tick.
+ * Used for clock-driven changes (the tap throw is physics.c's job). The
+ * die rolls about a single fixed axis from whatever orientation it has
+ * now into the rest pose of the new value, so there is no jump at either
+ * end:
  *
- * Three tumble kinds, each with its own duration / spin count / flicker
- * density:
- *   TUMBLE_FULL  — ~600 ms ceremonial roll for wrist-raise, tap, hour tick
- *   TUMBLE_QUICK — ~400 ms re-roll for the hour die at XX:00
- *   TUMBLE_SHAKE — ~100 ms settle shake on per-minute changes
+ *   TUMBLE_SHAKE — minute change. Tips straight over to the new face,
+ *                  shortest way round. Short and cheap: it runs 1,440
+ *                  times a day.
+ *   TUMBLE_QUICK — hour change. Same, plus one extra full turn so the
+ *                  hour rolling over reads as an event.
  *
- * Time-sampling rule: tumble_start() snapshots the target face value at
- * call time. If the wall clock advances mid-animation the die still
- * settles on the snapshot value — no skew between displayed and actual
- * time when the animation ends.
+ * Time-sampling rule: tumble_start() captures the target value when it
+ * is called. If the wall clock advances mid-animation the die still
+ * settles on that captured value.
  */
 
 #pragma once
@@ -26,7 +23,6 @@
 #include "die.h"
 
 typedef enum {
-  TUMBLE_FULL,
   TUMBLE_QUICK,
   TUMBLE_SHAKE,
 } TumbleKind;
@@ -34,19 +30,18 @@ typedef enum {
 typedef struct {
   Die        *die;
   Layer      *layer;
-  TumbleKind  kind;
   int16_t     target_value;
-  int8_t      last_segment;
   Animation  *anim;
+  DieMat      target_pose;   /* rest pose of target_value */
+  int16_t     axis[3];       /* roll axis, Q14 unit */
+  int32_t     angle;         /* total angle still to roll at progress 0 */
 } TumbleHandle;
 
 void tumble_init(TumbleHandle *h, Die *die, Layer *layer);
-void tumble_deinit(TumbleHandle *h);
 
-/* Cancels any in-flight animation on this handle and schedules a new one.
- * target_value is the face the die should display when the tumble settles.
- * delay_ms holds the tumble before the spin actually starts — used by
- * the cascading tap roll so the lighter dice fire first and the heavy
- * hour die fires last. */
-void tumble_start(TumbleHandle *h, TumbleKind kind,
-                  int16_t target_value, uint32_t delay_ms);
+/* Stops any in-flight roll. The die snaps to the value it was heading
+ * for, so it is never left between faces. */
+void tumble_cancel(TumbleHandle *h);
+
+/* Replaces any in-flight roll with a new one toward target_value. */
+void tumble_start(TumbleHandle *h, TumbleKind kind, int16_t target_value);

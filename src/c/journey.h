@@ -32,8 +32,8 @@ void journey_set_sleeping(bool sleeping);
 void journey_set_sleep_seconds(int32_t seconds);
 
 /* Draws the info-area content (sine-wave trail, camp + sleep hours,
- * cloud + temp, mage on trail, step count). Heart and torch are drawn
- * separately by widgets_draw_heart / widgets_draw_torch which the
- * caller invokes on top of this. */
+ * cloud + temperature, mage on the trail, trail readout). The caller
+ * formats the two labels in the user's units. Heart and torch are drawn
+ * on top by widgets_draw_heart / widgets_draw_torch. */
 void journey_draw(GContext *ctx, GRect bounds,
-                  int16_t weather_temp, bool weather_is_f);
+                  const char *temp_label, const char *trail_label);

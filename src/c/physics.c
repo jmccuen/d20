@@ -1,87 +1,90 @@
 /*
- * physics.c — implementation of the tap-roll throw.
+ * physics.c — the tap throw.
  *
- * Position and velocity use a 256× fixed-point scale so per-frame damping
- * (multiplication by ~0.93) doesn't quantize sub-pixel velocities to zero
- * on the first frame. Rotation uses Pebble's TRIG_MAX_ANGLE units, with
- * angular velocity in TRIG_MAX_ANGLE units per frame.
+ * Fixed-timestep simulation (STEP_MS) advanced from the animation's
+ * elapsed time, so the motion is the same whatever frame rate the
+ * animation service happens to deliver.
  *
- * One continuous integration phase, no hard "return to home" switch.
- * Each frame applies a spring force toward the rest position whose
- * strength ramps linearly with animation progress. Early in the throw
- * the spring is near zero (free flight); by the end it's strong enough
- * to pull the dice all the way home through residual velocity. Rotation
- * follows the same pattern — angular velocity damps continuously while
- * the rotation magnitude itself eases toward zero, scaled with progress.
+ * Two phases per die:
  *
- * This replaces an earlier two-phase scheme (free physics for 70%, then
- * zero-velocity-and-lerp). The phase switch hard-killed momentum, which
- * read as the dice "warping" back to their rest positions instead of
- * rolling in.
+ *   free   Position integrates velocity, with damping, wall bounces and
+ *          die-die collisions. Orientation integrates a ROLL: each step
+ *          the die turns about the axis perpendicular to its travel (in
+ *          the tray plane) by distance / radius — what a die rolling
+ *          across a table does — plus a little spin about the view axis
+ *          that decays away. Orientation is built up step by step here,
+ *          so a bounce visibly changes the tumble.
  *
- * Die-die collisions use a coarse 1D elastic-collision approximation
- * along the contact normal: compute the (dx, dy) between centers,
- * normalize via integer sqrt + fixed-point normal vectors, project
- * relative velocity onto that normal, and exchange the normal
- * component (equal mass). The tangential component is preserved.
- * Bodies are pushed apart by the overlap distance so they're
- * non-overlapping on the next frame.
+ *   settle From settle_start_ms the die is pulled home and turned onto
+ *          its target face. At the first settle frame we capture where
+ *          it is and solve for the single rotation that takes its
+ *          current orientation to the target rest pose; the rest of the
+ *          window eases that angle to zero and the position to home.
+ *          Every settle frame is computed afresh from the target, so the
+ *          die lands exactly on its face with no snap.
  *
- * All math is integer/fixed-point throughout — no FPU dependency,
- * which had been a suspected crash source on Emery.
+ * Settle windows are staggered — ones, then tens, then the hour die —
+ * so the heavy die lands last.
+ *
+ * All math is integer. Positions are Q8 px (POS_SCALE).
  */
 
 #include "physics.h"
+#include "dice3d.h"
 #include <stdlib.h>
 
-#define PHYSICS_DURATION_MS   800
-#define MAX_BODIES              3
+#define MAX_BODIES   3
+#define STEP_MS      20
+#define POS_SCALE    256
 
-/* Position is stored as int32_t with the lower 8 bits as fractional pixels.
- * POS_SCALE is 1 px in that representation. */
-#define POS_SCALE  256
+/* Total length of the throw, and each die's settle window. */
+#define DURATION_MS  1500
+#define SETTLE_MS    560
+static const int16_t s_settle_start_ms[MAX_BODIES] = {
+  880,   /* hour — lands last */
+  620,   /* tens */
+  500,   /* ones — lands first */
+};
 
-/* Per-frame linear damping. Tighter than the original (was 238) to
- * settle in the shorter 800 ms duration. */
-#define LIN_DAMP_N  220  /* ≈ 0.86 */
+/* Per-step damping, /256. */
+#define LIN_DAMP     240
+#define SPIN_DAMP    235
 
-/* Per-frame angular damping for angular *velocity*. */
-#define ANG_DAMP_N  215  /* ≈ 0.84 */
+/* Fraction of speed kept after hitting a wall, /256. */
+#define WALL_BOUNCE  200
 
-/* Spring strength toward home, scaled with progress (0 at start, max
- * at end). Bumped from 10 → 18 alongside the duration drop so the
- * dice still make it all the way home in fewer frames. */
-#define SPRING_MAX_N   18
+/* Throw speed range, Q8 px per step. */
+#define SPEED_MIN    (5 * POS_SCALE)
+#define SPEED_MAX    (9 * POS_SCALE)
 
-/* Rotation magnitude decay scaling with progress: at p=0 no decay
- * (free tumble), at p=100% rotation shrinks ~30%/frame so the
- * teardown snap is invisible. */
-#define ROT_DECAY_MAX_N 80
+/* Initial twirl about the view axis, trig units per step. */
+#define SPIN_MAX     2200
 
-/* Throw velocity ranges. Stored in 256× units so 256 = 1 px/frame.
- * VEL_MIN guards against a die getting a near-zero initial velocity and
- * looking like it didn't get thrown. */
-#define VEL_MAX     900
-#define VEL_MIN     300
-
-/* Angular velocity ranges in TRIG_MAX_ANGLE units/frame. 3000 ≈ 16°/frame
- * ≈ half a turn per second at 30 fps. */
-#define ANG_VEL_MAX 3500
-#define ANG_VEL_MIN 1500
+/* Rolling looks right at slightly more than true distance / radius. */
+#define ROLL_GAIN_PCT 115
 
 typedef struct {
-  Die    *die;
-  int16_t rest_x, rest_y;
-  int32_t pos_x, pos_y;   /* 256× */
-  int32_t vx, vy;         /* 256× px/frame */
-  int32_t wx, wy, wz;     /* TRIG_MAX_ANGLE units/frame */
+  Die     *die;
+  int16_t  home_x, home_y;
+  int32_t  px, py;        /* Q8 px */
+  int32_t  vx, vy;        /* Q8 px per step, screen axes (y down) */
+  int32_t  spin;          /* trig units per step about view axis */
+
+  bool     settling;
+  int32_t  from_x, from_y;
+  DieMat   target_pose;
+  int16_t  axis[3];
+  int32_t  angle;
 } Body;
 
-static Body      s_bodies[MAX_BODIES];
-static Layer    *s_stage_layer;
-static GRect     s_bounds;
+static Body       s_bodies[MAX_BODIES];
+static Layer     *s_stage_layer;
+static GRect      s_tray;
 static Animation *s_anim;
-static bool      s_seeded;
+static int32_t    s_steps_done;
+static bool       s_seeded;
+
+static const int16_t s_view_axis[3] = { 0, 0, 16384 };
 
 /* --- Helpers ------------------------------------------------------------ */
 
@@ -89,10 +92,6 @@ static int32_t rand_in(int32_t lo, int32_t hi) {
   return lo + (rand() % (hi - lo + 1));
 }
 
-/* Integer square root via Newton's method. For our range
- * (dist_sq up to ~90,000), converges in <10 iterations. Used instead of
- * sqrtf so we don't depend on FPU behaviour — early crashes on Emery
- * were consistent with float math going wrong in this hot path. */
 static int32_t isqrt32(uint32_t n) {
   if (n == 0) return 0;
   uint32_t x = n;
@@ -104,156 +103,147 @@ static int32_t isqrt32(uint32_t n) {
   return (int32_t)x;
 }
 
-/* Random non-zero throw velocity component: ±[VEL_MIN..VEL_MAX]. */
-static int32_t rand_throw_vel(void) {
-  int32_t mag = rand_in(VEL_MIN, VEL_MAX);
-  return (rand() & 1) ? mag : -mag;
+/* Ease-out cubic on 0..1024. */
+static int32_t ease_out(int32_t u) {
+  int32_t inv = 1024 - u;
+  return 1024 - (int32_t)((int64_t)inv * inv * inv / (1024 * 1024));
 }
 
-static int32_t rand_throw_ang(void) {
-  int32_t mag = rand_in(ANG_VEL_MIN, ANG_VEL_MAX);
-  return (rand() & 1) ? mag : -mag;
+/* --- Free phase --------------------------------------------------------- */
+
+static void roll_body(Body *b) {
+  Die *d = b->die;
+  int32_t speed = isqrt32((uint32_t)(b->vx * b->vx + b->vy * b->vy));
+
+  if (speed > 0) {
+    /* Camera space has y up, so travel is (vx, -vy). The rolling axis
+     * is view_axis x travel = (vy, vx, 0), normalised to Q14. */
+    int16_t axis[3] = {
+      (int16_t)((int64_t)b->vy * 16384 / speed),
+      (int16_t)((int64_t)b->vx * 16384 / speed),
+      0,
+    };
+    /* angle = distance / radius radians -> trig units. */
+    int32_t angle = (int32_t)((int64_t)speed * TRIG_MAX_ANGLE * ROLL_GAIN_PCT
+                              / (POS_SCALE * 628LL * d->radius));
+    dice3d_rotate(axis, angle, &d->orient, &d->orient);
+  }
+  if (b->spin != 0) {
+    dice3d_rotate(s_view_axis, b->spin, &d->orient, &d->orient);
+  }
 }
 
-/* --- Per-frame physics ------------------------------------------------- */
+static void move_body(Body *b) {
+  b->px += b->vx;
+  b->py += b->vy;
 
-static void integrate_body(Body *b, int32_t pct) {
-  /* Spring force toward home. Strength scales with `pct` so the dice
-   * have free flight early, then are progressively pulled back. By
-   * p=100% the spring is strong enough that residual velocity is
-   * pointing home anyway, and the body settles smoothly. */
-  int32_t spring = (pct * SPRING_MAX_N) / 100;
-  int32_t target_x = (int32_t)b->rest_x * POS_SCALE;
-  int32_t target_y = (int32_t)b->rest_y * POS_SCALE;
-  b->vx += (target_x - b->pos_x) * spring / 256;
-  b->vy += (target_y - b->pos_y) * spring / 256;
-
-  /* Integrate position from velocity. */
-  b->pos_x += b->vx;
-  b->pos_y += b->vy;
-
-  /* Wall collisions: clamp center to (bounds + radius) and reflect. */
   int16_t r = b->die->radius;
-  int32_t min_x = (int32_t)(s_bounds.origin.x + r) * POS_SCALE;
-  int32_t max_x = (int32_t)(s_bounds.origin.x + s_bounds.size.w  - r) * POS_SCALE;
-  int32_t min_y = (int32_t)(s_bounds.origin.y + r) * POS_SCALE;
-  int32_t max_y = (int32_t)(s_bounds.origin.y + s_bounds.size.h - r) * POS_SCALE;
-  if (b->pos_x < min_x) { b->pos_x = min_x; b->vx = -b->vx; }
-  if (b->pos_x > max_x) { b->pos_x = max_x; b->vx = -b->vx; }
-  if (b->pos_y < min_y) { b->pos_y = min_y; b->vy = -b->vy; }
-  if (b->pos_y > max_y) { b->pos_y = max_y; b->vy = -b->vy; }
+  int32_t min_x = (s_tray.origin.x + r) * POS_SCALE;
+  int32_t max_x = (s_tray.origin.x + s_tray.size.w - r) * POS_SCALE;
+  int32_t min_y = (s_tray.origin.y + r) * POS_SCALE;
+  int32_t max_y = (s_tray.origin.y + s_tray.size.h - r) * POS_SCALE;
+  if (b->px < min_x) { b->px = min_x; b->vx = -b->vx * WALL_BOUNCE / 256; }
+  if (b->px > max_x) { b->px = max_x; b->vx = -b->vx * WALL_BOUNCE / 256; }
+  if (b->py < min_y) { b->py = min_y; b->vy = -b->vy * WALL_BOUNCE / 256; }
+  if (b->py > max_y) { b->py = max_y; b->vy = -b->vy * WALL_BOUNCE / 256; }
 
-  /* Linear damping. */
-  b->vx = b->vx * LIN_DAMP_N / 256;
-  b->vy = b->vy * LIN_DAMP_N / 256;
-
-  /* Rotation. Pebble's sin/cos lookups handle large/negative angles,
-   * so we don't need to wrap rot_x/y/z explicitly. */
-  b->die->rot_x += b->wx;
-  b->die->rot_y += b->wy;
-  b->die->rot_z += b->wz;
-
-  /* Angular velocity damping. */
-  b->wx = b->wx * ANG_DAMP_N / 256;
-  b->wy = b->wy * ANG_DAMP_N / 256;
-  b->wz = b->wz * ANG_DAMP_N / 256;
-
-  /* Rotation magnitude decay. Inactive at p=0 (free tumble), strongest
-   * at p=100% (rotation is shrinking by ~20% per frame so the leftover
-   * at teardown snaps invisibly). */
-  int32_t rot_decay = 256 - (pct * ROT_DECAY_MAX_N) / 100;
-  b->die->rot_x = b->die->rot_x * rot_decay / 256;
-  b->die->rot_y = b->die->rot_y * rot_decay / 256;
-  b->die->rot_z = b->die->rot_z * rot_decay / 256;
+  b->vx = b->vx * LIN_DAMP / 256;
+  b->vy = b->vy * LIN_DAMP / 256;
+  b->spin = b->spin * SPIN_DAMP / 256;
 }
 
-static void resolve_die_die(Body *a, Body *b) {
-  /* All math in fixed-point. Positions and velocities live in POS_SCALE
-   * (256×) units already; the normal vector is also scaled by 256
-   * (so `nx_fp = 256` represents nx = 1.0). */
-  int32_t ax = a->pos_x / POS_SCALE;
-  int32_t ay = a->pos_y / POS_SCALE;
-  int32_t bx = b->pos_x / POS_SCALE;
-  int32_t by = b->pos_y / POS_SCALE;
-  int32_t dx = bx - ax;
-  int32_t dy = by - ay;
-  int32_t r_sum = a->die->radius + b->die->radius;
+static void collide(Body *a, Body *b) {
+  int32_t dx = (b->px - a->px) / POS_SCALE;
+  int32_t dy = (b->py - a->py) / POS_SCALE;
+  /* Dice are not spheres; let them overlap a little before they touch. */
+  int32_t r_sum = (a->die->radius + b->die->radius) * 85 / 100;
   int32_t dist_sq = dx * dx + dy * dy;
-  if (dist_sq >= r_sum * r_sum || dist_sq == 0) return;
+  if (dist_sq >= r_sum * r_sum) return;
 
   int32_t dist = isqrt32((uint32_t)dist_sq);
-  if (dist < 1) dist = 1;
+  int32_t nx, ny;   /* Q8 unit normal, a -> b */
+  if (dist == 0) { nx = 256; ny = 0; dist = 1; }
+  else { nx = dx * 256 / dist; ny = dy * 256 / dist; }
 
-  /* Scaled normal: nx_fp = (dx / dist) * 256, range [-256, 256]. */
-  int32_t nx_fp = (dx * 256) / dist;
-  int32_t ny_fp = (dy * 256) / dist;
-
-  /* Push apart by half the overlap each, along the normal.
-   *   push_px       = (overlap / 2) * n_hat
-   *   push_POS_SCALE = push_px * POS_SCALE
-   *                  = (overlap / 2) * (nx_fp / 256) * 256
-   *                  = (overlap * nx_fp) / 2
-   * (POS_SCALE happens to be 256 too, so the math reduces cleanly.) */
   int32_t overlap = r_sum - dist;
-  int32_t push_x = (overlap * nx_fp) / 2;
-  int32_t push_y = (overlap * ny_fp) / 2;
-  a->pos_x -= push_x;
-  a->pos_y -= push_y;
-  b->pos_x += push_x;
-  b->pos_y += push_y;
+  a->px -= overlap * nx / 2;  a->py -= overlap * ny / 2;
+  b->px += overlap * nx / 2;  b->py += overlap * ny / 2;
 
-  /* Relative velocity projected onto the normal:
-   *   vn = (b.v - a.v) · n_hat
-   * In fixed-point: vn_POS_SCALE = (dv_POS_SCALE * n_hat)
-   *                              = (dvx * nx_fp + dvy * ny_fp) / 256
-   * vn < 0 means the bodies are approaching; vn ≥ 0 means separating. */
-  int32_t dvx = b->vx - a->vx;
-  int32_t dvy = b->vy - a->vy;
-  int32_t vn = (dvx * nx_fp + dvy * ny_fp) / 256;
+  int32_t vn = ((b->vx - a->vx) * nx + (b->vy - a->vy) * ny) / 256;
   if (vn >= 0) return;
+  int32_t ix = vn * nx / 256, iy = vn * ny / 256;
+  a->vx += ix;  a->vy += iy;
+  b->vx -= ix;  b->vy -= iy;
 
-  /* Equal-mass elastic exchange of normal components: a's vn changes
-   * by +vn (gaining b's old normal component), b's by -vn. Tangential
-   * component is unchanged. */
-  int32_t impulse_x = (vn * nx_fp) / 256;
-  int32_t impulse_y = (vn * ny_fp) / 256;
-  a->vx += impulse_x;
-  a->vy += impulse_y;
-  b->vx -= impulse_x;
-  b->vy -= impulse_y;
+  /* A knock adds a little twirl. */
+  a->spin += (rand() & 1) ? 600 : -600;
+  b->spin += (rand() & 1) ? 600 : -600;
 }
 
-/* --- Animation hooks --------------------------------------------------- */
-
-static void anim_setup(Animation *anim) { (void)anim; }
-
-static void anim_update(Animation *anim, AnimationProgress p) {
-  (void)anim;
-  int32_t pct = (int32_t)p * 100 / ANIMATION_NORMALIZED_MAX;
-
+static void step_once(void) {
   for (int i = 0; i < MAX_BODIES; i++) {
-    Body *b = &s_bodies[i];
-    if (!b->die) continue;
-    integrate_body(b, pct);
+    if (!s_bodies[i].settling) move_body(&s_bodies[i]);
   }
-
-  /* Die-die collisions throughout — the spring forces are gentle
-   * enough at the start that bodies can still bounce off each other,
-   * and as they converge on their homes they stop colliding naturally. */
   for (int i = 0; i < MAX_BODIES; i++) {
     for (int j = i + 1; j < MAX_BODIES; j++) {
-      if (s_bodies[i].die && s_bodies[j].die) {
-        resolve_die_die(&s_bodies[i], &s_bodies[j]);
+      if (!s_bodies[i].settling && !s_bodies[j].settling) {
+        collide(&s_bodies[i], &s_bodies[j]);
       }
     }
   }
+  for (int i = 0; i < MAX_BODIES; i++) {
+    if (!s_bodies[i].settling) roll_body(&s_bodies[i]);
+  }
+}
 
-  /* Push integrated state back to the Die structs. */
+/* --- Settle phase ------------------------------------------------------- */
+
+static void begin_settle(Body *b) {
+  b->settling = true;
+  b->from_x = b->px;
+  b->from_y = b->py;
+  dice3d_rest_pose(b->die->type, b->die->value, &b->target_pose);
+  dice3d_delta(&b->die->orient, &b->target_pose, b->axis, &b->angle);
+}
+
+static void apply_settle(Body *b, int32_t t_ms, int32_t start_ms) {
+  int32_t u = (t_ms - start_ms) * 1024 / SETTLE_MS;
+  if (u > 1024) u = 1024;
+  int32_t e = ease_out(u);
+
+  int32_t hx = b->home_x * POS_SCALE, hy = b->home_y * POS_SCALE;
+  b->px = b->from_x + (hx - b->from_x) * e / 1024;
+  b->py = b->from_y + (hy - b->from_y) * e / 1024;
+
+  int32_t angle = (int32_t)((int64_t)b->angle * (1024 - e) / 1024);
+  dice3d_rotate(b->axis, angle, &b->target_pose, &b->die->orient);
+}
+
+/* --- Animation hooks ---------------------------------------------------- */
+
+static void anim_update(Animation *anim, AnimationProgress p) {
+  (void)anim;
+  int32_t t_ms = (int32_t)((int64_t)p * DURATION_MS / ANIMATION_NORMALIZED_MAX);
+
+  /* Advance the free simulation up to now, stopping each die's free
+   * phase at its settle start. */
+  int32_t target_steps = t_ms / STEP_MS;
+  while (s_steps_done < target_steps) {
+    int32_t step_t = (s_steps_done + 1) * STEP_MS;
+    for (int i = 0; i < MAX_BODIES; i++) {
+      if (!s_bodies[i].settling && step_t > s_settle_start_ms[i]) {
+        begin_settle(&s_bodies[i]);
+      }
+    }
+    step_once();
+    s_steps_done++;
+  }
+
   for (int i = 0; i < MAX_BODIES; i++) {
     Body *b = &s_bodies[i];
-    if (!b->die) continue;
-    b->die->center.x = (int16_t)(b->pos_x / POS_SCALE);
-    b->die->center.y = (int16_t)(b->pos_y / POS_SCALE);
+    if (b->settling) apply_settle(b, t_ms, s_settle_start_ms[i]);
+    b->die->center.x = (int16_t)((b->px + POS_SCALE / 2) / POS_SCALE);
+    b->die->center.y = (int16_t)((b->py + POS_SCALE / 2) / POS_SCALE);
   }
 
   layer_mark_dirty(s_stage_layer);
@@ -261,58 +251,35 @@ static void anim_update(Animation *anim, AnimationProgress p) {
 
 static void anim_teardown(Animation *anim) {
   (void)anim;
-  /* Snap to exact rest pose so the static face has clean values to display. */
   for (int i = 0; i < MAX_BODIES; i++) {
     Body *b = &s_bodies[i];
-    if (!b->die) continue;
-    b->die->center.x = b->rest_x;
-    b->die->center.y = b->rest_y;
-    b->die->rot_x = 0;
-    b->die->rot_y = 0;
-    b->die->rot_z = 0;
-    b->pos_x = (int32_t)b->rest_x * POS_SCALE;
-    b->pos_y = (int32_t)b->rest_y * POS_SCALE;
-    b->vx = 0;
-    b->vy = 0;
-    b->wx = 0;
-    b->wy = 0;
-    b->wz = 0;
+    b->die->center = GPoint(b->home_x, b->home_y);
+    die_set_value(b->die, b->die->value);
   }
   s_anim = NULL;
   layer_mark_dirty(s_stage_layer);
 }
 
 static const AnimationImplementation s_impl = {
-  .setup    = anim_setup,
+  .setup    = NULL,
   .update   = anim_update,
   .teardown = anim_teardown,
 };
 
-/* --- Public API -------------------------------------------------------- */
+/* --- Public API --------------------------------------------------------- */
 
-void physics_init(Layer *stage_layer,
-                  Die *hour, Die *tens, Die *ones,
-                  GPoint hour_home, GPoint tens_home, GPoint ones_home,
+void physics_init(Layer *stage_layer, Die *hour, Die *tens, Die *ones,
                   GRect tray_bounds) {
   s_stage_layer = stage_layer;
-  s_bounds      = tray_bounds;
-
-  s_bodies[0] = (Body){
-    .die = hour, .rest_x = hour_home.x, .rest_y = hour_home.y,
-    .pos_x = (int32_t)hour_home.x * POS_SCALE,
-    .pos_y = (int32_t)hour_home.y * POS_SCALE,
-  };
-  s_bodies[1] = (Body){
-    .die = tens, .rest_x = tens_home.x, .rest_y = tens_home.y,
-    .pos_x = (int32_t)tens_home.x * POS_SCALE,
-    .pos_y = (int32_t)tens_home.y * POS_SCALE,
-  };
-  s_bodies[2] = (Body){
-    .die = ones, .rest_x = ones_home.x, .rest_y = ones_home.y,
-    .pos_x = (int32_t)ones_home.x * POS_SCALE,
-    .pos_y = (int32_t)ones_home.y * POS_SCALE,
-  };
-
+  s_tray        = tray_bounds;
+  Die *dice[MAX_BODIES] = { hour, tens, ones };
+  for (int i = 0; i < MAX_BODIES; i++) {
+    s_bodies[i] = (Body){
+      .die    = dice[i],
+      .home_x = dice[i]->center.x,
+      .home_y = dice[i]->center.y,
+    };
+  }
   if (!s_seeded) {
     srand((unsigned)time(NULL));
     s_seeded = true;
@@ -328,39 +295,40 @@ void physics_deinit(void) {
 }
 
 void physics_throw(int16_t hour_value, int16_t tens_value, int16_t ones_value) {
-  if (s_anim) {
-    animation_unschedule(s_anim);
-    /* teardown will fire from unschedule, resetting state. */
-  }
+  if (s_anim) animation_unschedule(s_anim);
 
-  /* Set values up-front so dice3d_draw's per-value rest rotation lines
-   * up with the new target from the start of the throw. */
-  s_bodies[0].die->value = hour_value;
-  s_bodies[1].die->value = tens_value;
-  s_bodies[2].die->value = ones_value;
-
+  int16_t values[MAX_BODIES] = { hour_value, tens_value, ones_value };
   for (int i = 0; i < MAX_BODIES; i++) {
     Body *b = &s_bodies[i];
-    b->pos_x = (int32_t)b->rest_x * POS_SCALE;
-    b->pos_y = (int32_t)b->rest_y * POS_SCALE;
-    b->vx = rand_throw_vel();
-    b->vy = rand_throw_vel();
-    b->wx = rand_throw_ang();
-    b->wy = rand_throw_ang();
-    b->wz = rand_throw_ang();
-    b->die->rot_x = 0;
-    b->die->rot_y = 0;
-    b->die->rot_z = 0;
+    b->die->value  = values[i];
+    b->die->moving = true;
+    b->die->center = GPoint(b->home_x, b->home_y);
+    b->px = b->home_x * POS_SCALE;
+    b->py = b->home_y * POS_SCALE;
+
+    /* Random direction from a random angle; the hour die is heavier
+     * and gets thrown a little slower. */
+    int32_t dir   = rand() % TRIG_MAX_ANGLE;
+    int32_t speed = rand_in(SPEED_MIN, SPEED_MAX);
+    if (b->die->type == DIE_HOUR) speed = speed * 3 / 4;
+    b->vx = (int32_t)((int64_t)cos_lookup(dir) * speed / TRIG_MAX_RATIO);
+    b->vy = (int32_t)((int64_t)sin_lookup(dir) * speed / TRIG_MAX_RATIO);
+    b->spin = rand_in(-SPIN_MAX, SPIN_MAX);
+    b->settling = false;
   }
+  s_steps_done = 0;
 
   Animation *anim = animation_create();
   if (!anim) {
-    APP_LOG(APP_LOG_LEVEL_ERROR, "physics_throw: animation_create returned NULL");
+    APP_LOG(APP_LOG_LEVEL_ERROR, "physics_throw: animation_create failed");
+    for (int i = 0; i < MAX_BODIES; i++) {
+      die_set_value(s_bodies[i].die, values[i]);
+    }
+    layer_mark_dirty(s_stage_layer);
     return;
   }
   animation_set_implementation(anim, &s_impl);
-  animation_set_handlers(anim, (AnimationHandlers){ .started = NULL, .stopped = NULL }, NULL);
-  animation_set_duration(anim, PHYSICS_DURATION_MS);
+  animation_set_duration(anim, DURATION_MS);
   animation_set_curve(anim, AnimationCurveLinear);
   s_anim = anim;
   animation_schedule(anim);

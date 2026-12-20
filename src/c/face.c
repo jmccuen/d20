@@ -1,26 +1,15 @@
 /*
  * face.c — owns FaceState and the layer tree.
  *
- * The face_on_* functions update FaceState, then either mark_dirty the
- * affected layers or hand off to a tumble / journey animation. Layer
- * update_procs read from s_state and the static Die instances and dispatch
- * to the module's draw function.
+ * The face_on_* functions update FaceState, then either mark the
+ * affected layers dirty or hand off to an animation. Layer update_procs
+ * read from s_state and the static Die instances and dispatch to the
+ * module draw functions. All colours come from theme.c.
  *
- * Phase 2.5 step 4: the three sibling die layers (hour/tens/ones) collapsed
- * into a single stage layer that draws the dice tray + all three dice. Any
- * tumble marks the shared layer dirty and re-renders all three dice; the
- * cost is small (three procedural polyhedra per frame, well within budget)
- * and the architectural payoff is that dice can now overlap visually —
- * the minute dice in the new layout sit in front of/behind each other in
- * the tray.
- *
- * Phase 2 wires animations:
- *   - Hour tick  → TUMBLE_QUICK on the hour die
- *   - Minute tick → TUMBLE_SHAKE on the tens/ones die that changed
- *   - Tap (wrist-raise placeholder) → physics_throw, which moves AND
- *     rotates all three dice as a coordinated throw across the tray
- *     (bouncing off the felt walls and each other) before settling
- *     back at their home positions.
+ * Animations:
+ *   - Hour tick   -> TUMBLE_QUICK on the hour die (rolls over, one extra turn)
+ *   - Minute tick -> TUMBLE_SHAKE on whichever minute die changed
+ *   - Tap         -> physics_throw: all three dice rolled across the tray
  *   - journey.c owns its own slide animations for step/sleep updates.
  */
 
@@ -28,59 +17,47 @@
 #include "die.h"
 #include "journey.h"
 #include "physics.h"
+#include "settings.h"
+#include "theme.h"
 #include "tumble.h"
 #include "widgets.h"
 
 /* --- State -------------------------------------------------------------- */
 
 typedef struct {
-  int8_t   hour;          /* 1..12                              */
-  int8_t   minute;        /* 0..59                              */
+  int8_t   hour;          /* 1..12 */
+  int8_t   minute;        /* 0..59 */
   int16_t  day_of_year;
-  char     date_str[16];  /* e.g. "26 May"                      */
+  char     date_str[16];  /* e.g. "26 May" */
 
-  int16_t  heart_rate;    /* BPM, 0 when unavailable            */
+  int16_t  heart_rate;    /* BPM, 0 when unavailable */
   uint8_t  battery_pct;
   bool     bluetooth;
   bool     sleeping;
 
   int32_t  steps;
-  int32_t  step_goal;
+  int32_t  distance_m;    /* walked today, metres */
 
-  /* Weather. Filled from PebbleKit JS via AppMessage in Phase 4.5;
-   * for now we hold defaults so the cloud + temp render correctly. */
-  int16_t  weather_temp;     /* value in the active unit */
-  bool     weather_is_f;     /* true = °F, false = °C (default)    */
+  bool     have_weather;
+  int16_t  weather_temp_c;
 } FaceState;
 
 static FaceState s_state;
 
-/* Dice tray placeholder colors. Polygon stand-in until a sprite lands.
- * Felt is #16434a — a deep teal that contrasts with the warm dice
- * shading better than the previous bulgarian-rose; Pebble's 64-color
- * palette quantizes it to GColorMidnightGreen. */
-#define COLOR_TRAY_FRAME PBL_IF_COLOR_ELSE(GColorWindsorTan,     GColorWhite)
-#define COLOR_TRAY_FELT  PBL_IF_COLOR_ELSE(GColorMidnightGreen,  GColorBlack)
+/* Layout, 228 px total. Sections butt up without overlap. */
+#define RIBBON_H   28
+#define STAGE_Y    28
+#define STAGE_H   128
+#define INFO_Y    156
+#define INFO_H     72
 
-static Layer       *s_ribbon_layer;
-static Layer       *s_dice_layer;
-/* "Info" area below the dice tray: heart + camp + sleep hours on the
- * left, weather cloud + temp + sine-wave trail + step count in the
- * middle, big torch + battery% on the right. Replaces the previous
- * stats + journey strip pair — the torch sprite spans the full height
- * of this area so the two zones can't be drawn as separate layers
- * with their own clipping. */
-static Layer       *s_info_layer;
+/* Tray frame thickness; the felt is inset by this much. */
+#define TRAY_INSET  6
 
-/* Background parchment. Drawn procedurally as a 3-band "vignette" —
- * darker frame, warm tan body, pale cream center highlight — costing
- * three filled rects per redraw and zero bitmap memory. The bitmap
- * version was crashing on device with an app fault (OOM: the decoded
- * 200×228 bitmap was ~45 KB, well over the Emery app-heap budget once
- * the other sprites loaded). The procedural version sells the same
- * "aged scroll on a wood desk" look — the outer band reads as the
- * desk under the parchment in the small visible corners. */
 static Layer *s_bg_layer;
+static Layer *s_ribbon_layer;
+static Layer *s_dice_layer;
+static Layer *s_info_layer;
 
 static Die s_hour_die;
 static Die s_tens_die;
@@ -95,14 +72,11 @@ static TumbleHandle s_ones_tumble;
  * the first face_on_tick so subsequent ticks and taps animate. */
 static bool s_warm;
 
-/* Dev-only auto-roll. When DEBUG_AUTO_ROLL is defined, a repeating
- * app_timer fires face_on_tap every DEBUG_AUTO_ROLL_MS so the ceremonial
- * roll is visible without depending on the emulator's tap simulator.
- * Comment out for production builds. */
-
+/* Dev-only auto-roll: fires face_on_tap every DEBUG_AUTO_ROLL_MS so the
+ * throw is visible without the emulator's tap simulator. Comment out for
+ * production builds. */
 #define DEBUG_AUTO_ROLL
 #define DEBUG_AUTO_ROLL_MS 5000
-
 
 #ifdef DEBUG_AUTO_ROLL
 static AppTimer *s_debug_timer;
@@ -110,8 +84,7 @@ static AppTimer *s_debug_timer;
 static void debug_roll_fire(void *context);
 
 static void debug_roll_schedule(void) {
-  s_debug_timer = app_timer_register(DEBUG_AUTO_ROLL_MS,
-                                     debug_roll_fire, NULL);
+  s_debug_timer = app_timer_register(DEBUG_AUTO_ROLL_MS, debug_roll_fire, NULL);
 }
 
 static void debug_roll_fire(void *context) {
@@ -122,51 +95,77 @@ static void debug_roll_fire(void *context) {
 }
 #endif
 
+/* --- Readouts ----------------------------------------------------------- */
+
+/* "28°" in the user's unit, or an em dash before the first report. */
+static void format_temp(char *buf, size_t n) {
+  if (!s_state.have_weather) {
+    snprintf(buf, n, "\xE2\x80\x94");
+    return;
+  }
+  int t = s_state.weather_temp_c;
+  if (settings_get()->temp_unit == TEMP_UNIT_F) {
+    t = (t * 9 + (t >= 0 ? 2 : -2)) / 5 + 32;
+  }
+  snprintf(buf, n, "%d\xC2\xB0", t);
+}
+
+/* One decimal under 10 ("1.2k", "3.4km"), whole numbers above
+ * ("12k", "15km"), so labels stay short. */
+static void format_scaled(char *buf, size_t n, int32_t tenths,
+                          const char *suffix) {
+  if (tenths < 0) tenths = 0;
+  if (tenths < 100) {
+    snprintf(buf, n, "%ld.%ld%s", (long)(tenths / 10), (long)(tenths % 10), suffix);
+  } else {
+    snprintf(buf, n, "%ld%s", (long)((tenths + 5) / 10), suffix);
+  }
+}
+
+static void format_trail(char *buf, size_t n) {
+  switch (settings_get()->dist_unit) {
+    case DIST_UNIT_KM:
+      format_scaled(buf, n, s_state.distance_m / 100, "km");
+      break;
+    case DIST_UNIT_MI:
+      /* 1 mi = 1609.344 m -> tenths of a mile = m / 160.9 */
+      format_scaled(buf, n, s_state.distance_m * 10 / 1609, "mi");
+      break;
+    default:
+      if (s_state.steps < 1000) {
+        snprintf(buf, n, "%ld", (long)(s_state.steps < 0 ? 0 : s_state.steps));
+      } else {
+        format_scaled(buf, n, s_state.steps / 100, "k");
+      }
+      break;
+  }
+}
+
 /* --- Update procs ------------------------------------------------------- */
 
 static void bg_update(Layer *layer, GContext *ctx) {
-  GRect bounds = layer_get_bounds(layer);
-
-  /* Three-band "aged parchment" vignette: dark wear frame → warm tan
-   * body → pale cream centre highlight. Costs three filled rects per
-   * redraw and zero bitmap memory. Most of the inner zones are
-   * covered by the dice tray and widgets; the gradient mainly shows
-   * in interstitial areas (between heart and torch in the stat row,
-   * around the journey-strip elements, at screen corners where the
-   * banner's tapered shape doesn't reach). */
-  graphics_context_set_fill_color(ctx,
-    PBL_IF_COLOR_ELSE(GColorWindsorTan, GColorBlack));
-  graphics_fill_rect(ctx, bounds, 0, GCornerNone);
-
-  graphics_context_set_fill_color(ctx,
-    PBL_IF_COLOR_ELSE(GColorRajah, GColorWhite));
-  graphics_fill_rect(ctx,
-    GRect(2, 2, bounds.size.w - 4, bounds.size.h - 4),
-    3, GCornersAll);
-
-  graphics_context_set_fill_color(ctx,
-    PBL_IF_COLOR_ELSE(GColorPastelYellow, GColorWhite));
-  graphics_fill_rect(ctx,
-    GRect(8, 8, bounds.size.w - 16, bounds.size.h - 16),
-    5, GCornersAll);
+  GRect b = layer_get_bounds(layer);
+  graphics_context_set_fill_color(ctx, theme_color(THEME_BG_EDGE));
+  graphics_fill_rect(ctx, b, 0, GCornerNone);
+  graphics_context_set_fill_color(ctx, theme_color(THEME_BG_BODY));
+  graphics_fill_rect(ctx, GRect(2, 2, b.size.w - 4, b.size.h - 4), 3, GCornersAll);
 }
 
 static void dice_stage_update(Layer *layer, GContext *ctx) {
-  GRect bounds = layer_get_bounds(layer);
+  GRect b = layer_get_bounds(layer);
 
-  /* Tray placeholder: outer wood/leather frame + darker felt interior.
-   * Replaced by a sprite later — kept as polygons so the layout reads
-   * during procedural development. */
-  graphics_context_set_fill_color(ctx, COLOR_TRAY_FRAME);
-  graphics_fill_rect(ctx, bounds, 6, GCornersAll);
-  graphics_context_set_fill_color(ctx, COLOR_TRAY_FELT);
+  graphics_context_set_fill_color(ctx, theme_color(THEME_TRAY_FRAME));
+  graphics_fill_rect(ctx, b, 6, GCornersAll);
+  graphics_context_set_fill_color(ctx, theme_color(THEME_TRAY_FELT));
   graphics_fill_rect(ctx,
-    GRect(6, 6, bounds.size.w - 12, bounds.size.h - 12),
+    GRect(TRAY_INSET, TRAY_INSET, b.size.w - 2 * TRAY_INSET, b.size.h - 2 * TRAY_INSET),
     4, GCornersAll);
 
-  /* Order matters where dice overlap. The two minute dice sit close
-   * enough in the new layout that the ones die occludes part of the
-   * tens die — draw tens first so ones lands on top. */
+  /* All shadows first so no shadow lands on another die. Then the dice,
+   * tens before ones: the ones die can overlap the tens die. */
+  die_draw_shadow(ctx, &s_hour_die);
+  die_draw_shadow(ctx, &s_tens_die);
+  die_draw_shadow(ctx, &s_ones_die);
   die_draw(ctx, &s_hour_die);
   die_draw(ctx, &s_tens_die);
   die_draw(ctx, &s_ones_die);
@@ -179,14 +178,35 @@ static void ribbon_update(Layer *layer, GContext *ctx) {
 }
 
 static void info_update(Layer *layer, GContext *ctx) {
-  /* Single update_proc for the combined heart / camp / weather / trail /
-   * steps / torch area. journey_draw paints the trail-and-friends; the
-   * heart and torch widgets layer on top with their own positioning. */
-  GRect bounds = layer_get_bounds(layer);
-  journey_draw(ctx, bounds, s_state.weather_temp, s_state.weather_is_f);
-  widgets_draw_heart(ctx, GPoint(16, 14), s_state.heart_rate);
-  widgets_draw_torch(ctx, GPoint(bounds.size.w - 32, 32),
+  GRect b = layer_get_bounds(layer);
+
+  /* Panel the info widgets sit on. */
+  graphics_context_set_fill_color(ctx, theme_color(THEME_BG_PANEL));
+  graphics_fill_rect(ctx, GRect(4, 3, b.size.w - 8, b.size.h - 7), 4, GCornersAll);
+
+  char temp[12], trail[12];
+  format_temp(temp, sizeof(temp));
+  format_trail(trail, sizeof(trail));
+  journey_draw(ctx, b, temp, trail);
+  widgets_draw_heart(ctx, GPoint(24, 19), s_state.heart_rate);
+  widgets_draw_torch(ctx, GPoint(b.size.w - 26, b.size.h / 2 - 1),
                      s_state.battery_pct);
+}
+
+/* --- Settings ----------------------------------------------------------- */
+
+static void apply_settings(void) {
+  const Settings *s = settings_get();
+  theme_set(s->theme, s->dice_style);
+  widgets_apply_theme(s->familiar);
+  journey_set_goal(s->step_goal);
+}
+
+static void redraw_all(void) {
+  layer_mark_dirty(s_bg_layer);
+  layer_mark_dirty(s_ribbon_layer);
+  layer_mark_dirty(s_dice_layer);
+  layer_mark_dirty(s_info_layer);
 }
 
 /* --- Init / deinit ------------------------------------------------------ */
@@ -198,96 +218,51 @@ void face_init(Window *window) {
   APP_LOG(APP_LOG_LEVEL_INFO, "face_init begin: heap %u free",
           (unsigned)heap_bytes_free());
 
-  /* Fallback color in case the bg layer's update_proc hasn't fired yet
-   * (single-frame transient). */
-  window_set_background_color(window, PBL_IF_COLOR_ELSE(GColorRajah, GColorWhite));
+  settings_load();
+  theme_set(settings_get()->theme, settings_get()->dice_style);
+  window_set_background_color(window, theme_color(THEME_BG_BODY));
 
-  /* Defaults — overwritten by the initial push from main.c */
-  s_state.step_goal     = 10000;
-  s_state.hour          = 12;
-  s_state.minute        = 0;
-  s_state.battery_pct   = 100;
-  s_state.bluetooth     = true;
-  s_state.weather_temp  = 22;     /* placeholder until PKJS hooks up */
-  s_state.weather_is_f  = false;  /* default to Celsius */
+  /* Defaults — overwritten by the initial push from main.c. */
+  s_state.hour        = 12;
+  s_state.minute      = 0;
+  s_state.battery_pct = 100;
+  s_state.bluetooth   = true;
 
-  /* Vertical layout, 228 px total:
-   *   0   – 28   ribbon         (28 px)
-   *   28  – 156  dice stage    (128 px — tray + all 3 dice)
-   *   156 – 228  info area      (72 px — heart + camp + sleep hours
-   *                              on left; cloud/temp + trail + step
-   *                              count in middle; big torch on right)
-   * Sections butt up against each other without overlap. */
-
-  /* Background — flat-color fill (parchment-tone) added first so every
-   * widget composes over it. See the static block at the top of this
-   * file for why the bitmap is currently off. */
   s_bg_layer = layer_create(bounds);
   layer_set_update_proc(s_bg_layer, bg_update);
   layer_add_child(root, s_bg_layer);
 
-  /* Date ribbon along the top. */
-  s_ribbon_layer = layer_create(GRect(0, 0, bounds.size.w, 28));
+  s_ribbon_layer = layer_create(GRect(0, 0, bounds.size.w, RIBBON_H));
   layer_set_update_proc(s_ribbon_layer, ribbon_update);
   layer_add_child(root, s_ribbon_layer);
 
-  /* Dice stage — single shared layer hosting the tray + all three dice.
-   * Die.center is in stage-local coordinates. The hour die sits left of
-   * center as a "thrown" anchor; the two minute dice stack diagonally on
-   * the right so the ones die occludes part of the tens. */
-  s_dice_layer = layer_create(GRect(0, 28, bounds.size.w, 128));
+  /* Dice stage — one shared layer for the tray and all three dice.
+   * Die centres are stage-local. The hour die anchors the left; the two
+   * minute dice stack on the right, read top (tens) to bottom (ones). */
+  s_dice_layer = layer_create(GRect(0, STAGE_Y, bounds.size.w, STAGE_H));
   layer_set_update_proc(s_dice_layer, dice_stage_update);
   layer_add_child(root, s_dice_layer);
 
-  s_hour_die = (Die){
-    .center = GPoint(65, 60),
-    .radius = 42,
-    .value  = 12,
-    .type   = DIE_HOUR,
-  };
-  s_tens_die = (Die){
-    .center = GPoint(138, 42),
-    .radius = 24,
-    .value  = 0,
-    .type   = DIE_TENS,
-  };
-  s_ones_die = (Die){
-    .center = GPoint(158, 88),
-    .radius = 24,
-    .value  = 0,
-    .type   = DIE_ONES,
-  };
+  die_init(&s_hour_die, DIE_HOUR, GPoint(62, 62), 46, 12);
+  die_init(&s_tens_die, DIE_TENS, GPoint(150, 37), 27, 0);
+  die_init(&s_ones_die, DIE_ONES, GPoint(150, 90), 27, 0);
 
-  /* Combined info area — heart, camp, sleep hours on the left; cloud
-   * + temp, sine-wave trail, step count in the middle; big torch on
-   * the right. */
-  s_info_layer = layer_create(GRect(0, 156, bounds.size.w, 72));
+  s_info_layer = layer_create(GRect(0, INFO_Y, bounds.size.w, INFO_H));
   layer_set_update_proc(s_info_layer, info_update);
   layer_add_child(root, s_info_layer);
 
-  /* All three TumbleHandles bind to the shared stage layer. */
   tumble_init(&s_hour_tumble, &s_hour_die, s_dice_layer);
   tumble_init(&s_tens_tumble, &s_tens_die, s_dice_layer);
   tumble_init(&s_ones_tumble, &s_ones_die, s_dice_layer);
 
-  /* Physics needs the dice + their rest positions + the felt rect
-   * (the inset region inside the tray frame — same GRect used by
-   * dice_stage_update). The home positions match the Die.center values
-   * above so the dice settle back to their layout positions. */
-  physics_init(s_dice_layer,
-               &s_hour_die, &s_tens_die, &s_ones_die,
-               s_hour_die.center, s_tens_die.center, s_ones_die.center,
-               GRect(6, 6, bounds.size.w - 12, 128 - 12));
-  APP_LOG(APP_LOG_LEVEL_INFO, "after physics_init: heap %u free",
-          (unsigned)heap_bytes_free());
+  physics_init(s_dice_layer, &s_hour_die, &s_tens_die, &s_ones_die,
+               GRect(TRAY_INSET, TRAY_INSET,
+                     bounds.size.w - 2 * TRAY_INSET, STAGE_H - 2 * TRAY_INSET));
 
-  /* Sprite-owning modules load their bitmaps in their init. */
   widgets_init();
-  APP_LOG(APP_LOG_LEVEL_INFO, "after widgets_init: heap %u free",
-          (unsigned)heap_bytes_free());
-
-  journey_init(s_info_layer, s_state.step_goal);
-  APP_LOG(APP_LOG_LEVEL_INFO, "after journey_init: heap %u free",
+  journey_init(s_info_layer, settings_get()->step_goal);
+  apply_settings();
+  APP_LOG(APP_LOG_LEVEL_INFO, "face_init done: heap %u free",
           (unsigned)heap_bytes_free());
 
   s_warm = false;
@@ -307,9 +282,9 @@ void face_deinit(void) {
   journey_deinit();
   widgets_deinit();
   physics_deinit();
-  tumble_deinit(&s_ones_tumble);
-  tumble_deinit(&s_tens_tumble);
-  tumble_deinit(&s_hour_tumble);
+  tumble_cancel(&s_ones_tumble);
+  tumble_cancel(&s_tens_tumble);
+  tumble_cancel(&s_hour_tumble);
   layer_destroy(s_info_layer);
   layer_destroy(s_dice_layer);
   layer_destroy(s_ribbon_layer);
@@ -318,67 +293,52 @@ void face_deinit(void) {
 
 /* --- Event handlers ----------------------------------------------------- */
 
-void face_on_tick(struct tm *tt, TimeUnits units_changed) {
-  bool day_changed = (units_changed & DAY_UNIT) != 0;
+static void update_die(Die *die, TumbleHandle *h, TumbleKind kind,
+                       int16_t value) {
+  if (die->value == value) return;
+  if (s_warm) {
+    tumble_start(h, kind, value);
+  } else {
+    die_set_value(die, value);
+    layer_mark_dirty(s_dice_layer);
+  }
+}
 
+static void poll_health(void) {
+#if defined(PBL_HEALTH)
+  s_state.steps = (int32_t)health_service_sum_today(HealthMetricStepCount);
+  s_state.distance_m =
+    (int32_t)health_service_sum_today(HealthMetricWalkedDistanceMeters);
+  journey_set_steps(s_state.steps);
+  journey_set_sleep_seconds(
+    (int32_t)health_service_sum_today(HealthMetricSleepSeconds));
+  layer_mark_dirty(s_info_layer);
+#endif
+}
+
+void face_on_tick(struct tm *tt, TimeUnits units_changed) {
   int new_hour = tt->tm_hour % 12;
   if (new_hour == 0) new_hour = 12;
   int new_minute = tt->tm_min;
 
-  /* Skip dice updates while physics is in flight — physics owns
-   * rot_x/y/z and die->center during the throw. We re-sync from
-   * die->value at the next tick (or the next tap) after physics
-   * settles. Worst case the dice are stale by at most one minute. */
-  bool dice_owned_by_physics = physics_is_active();
-
-  if (!dice_owned_by_physics && s_hour_die.value != new_hour) {
-    if (s_warm) {
-      tumble_start(&s_hour_tumble, TUMBLE_QUICK, new_hour, 0);
-    } else {
-      s_hour_die.value = new_hour;
-      layer_mark_dirty(s_dice_layer);
-    }
+  /* While a throw is in flight physics owns the dice. It settles on the
+   * time sampled at the tap; the next tick catches up if the minute
+   * moved meanwhile (at most one minute stale). */
+  if (!physics_is_active()) {
+    update_die(&s_hour_die, &s_hour_tumble, TUMBLE_QUICK, new_hour);
+    update_die(&s_tens_die, &s_tens_tumble, TUMBLE_SHAKE, new_minute / 10);
+    update_die(&s_ones_die, &s_ones_tumble, TUMBLE_SHAKE, new_minute % 10);
   }
   s_state.hour = new_hour;
-
-  if (!dice_owned_by_physics) {
-    int new_tens = new_minute / 10;
-    int new_ones = new_minute % 10;
-    if (s_tens_die.value != new_tens) {
-      if (s_warm) {
-        tumble_start(&s_tens_tumble, TUMBLE_SHAKE, new_tens, 0);
-      } else {
-        s_tens_die.value = new_tens;
-        layer_mark_dirty(s_dice_layer);
-      }
-    }
-    if (s_ones_die.value != new_ones) {
-      if (s_warm) {
-        tumble_start(&s_ones_tumble, TUMBLE_SHAKE, new_ones, 0);
-      } else {
-        s_ones_die.value = new_ones;
-        layer_mark_dirty(s_dice_layer);
-      }
-    }
-  }
   s_state.minute = new_minute;
 
-  if (day_changed || s_state.date_str[0] == '\0') {
+  if ((units_changed & DAY_UNIT) || s_state.date_str[0] == '\0') {
     s_state.day_of_year = tt->tm_yday + 1;
     strftime(s_state.date_str, sizeof(s_state.date_str), "%d %b", tt);
     layer_mark_dirty(s_ribbon_layer);
   }
 
-  /* Poll steps + sleep totals each minute — both are cheap reads.
-   * journey.c will slide the token if steps changed and rerender the
-   * sleep-hours label if the sum changed. */
-#if defined(PBL_HEALTH)
-  s_state.steps = (int32_t)health_service_sum_today(HealthMetricStepCount);
-  journey_set_steps(s_state.steps);
-  journey_set_sleep_seconds(
-    (int32_t)health_service_sum_today(HealthMetricSleepSeconds));
-#endif
-
+  poll_health();
   s_warm = true;
 }
 
@@ -390,24 +350,20 @@ void face_on_battery(BatteryChargeState s) {
 #if defined(PBL_HEALTH)
 void face_on_health(HealthEventType event) {
   switch (event) {
-    case HealthEventHeartRateUpdate: {
-      HealthValue bpm = health_service_peek_current_value(HealthMetricHeartRateBPM);
-      s_state.heart_rate = (int16_t)bpm;
+    case HealthEventHeartRateUpdate:
+      s_state.heart_rate =
+        (int16_t)health_service_peek_current_value(HealthMetricHeartRateBPM);
       layer_mark_dirty(s_info_layer);
       break;
-    }
     case HealthEventSleepUpdate: {
       HealthActivityMask mask = health_service_peek_current_activities();
-      s_state.sleeping = (mask & HealthActivitySleep) ||
-                         (mask & HealthActivityRestfulSleep);
+      s_state.sleeping = (mask & (HealthActivitySleep | HealthActivityRestfulSleep)) != 0;
       journey_set_sleeping(s_state.sleeping);
       break;
     }
-    case HealthEventMovementUpdate: {
-      s_state.steps = (int32_t)health_service_sum_today(HealthMetricStepCount);
-      journey_set_steps(s_state.steps);
+    case HealthEventMovementUpdate:
+      poll_health();
       break;
-    }
     default:
       break;
   }
@@ -418,19 +374,12 @@ void face_on_tap(AccelAxisType axis, int32_t direction) {
   if (!s_warm) return;
   if (physics_is_active()) return;  /* let an in-flight throw finish */
 
-  /* Time-sampling rule: snapshot the wall clock once and physics_throw
-   * settles all three dice on this exact time. If the minute advances
-   * mid-throw the dice still land on the sampled values; the next
-   * minute tick will then SHAKE them to the new value.
-   *
-   * Cancel any in-flight tumbles (hour QUICK or minute SHAKE) before
-   * starting the throw — otherwise the tumble update would fight
-   * physics for the rot_x/y/z fields. tumble_deinit triggers the
-   * teardown, which physics_throw immediately overwrites with the
-   * new target value and zero rotation. */
-  tumble_deinit(&s_hour_tumble);
-  tumble_deinit(&s_tens_tumble);
-  tumble_deinit(&s_ones_tumble);
+  /* Time-sampling rule: snapshot the wall clock once; all three dice
+   * settle on this exact time. Cancel clock rolls first so they don't
+   * fight physics for the dice. */
+  tumble_cancel(&s_hour_tumble);
+  tumble_cancel(&s_tens_tumble);
+  tumble_cancel(&s_ones_tumble);
 
   time_t now = time(NULL);
   struct tm *tm_now = localtime(&now);
@@ -447,6 +396,13 @@ void face_on_bluetooth(bool connected) {
 }
 
 void face_on_weather(int16_t temp_c) {
-  s_state.weather_temp = temp_c;
+  s_state.have_weather = true;
+  s_state.weather_temp_c = temp_c;
   layer_mark_dirty(s_info_layer);
+}
+
+void face_on_settings(DictionaryIterator *iter) {
+  if (!settings_apply(iter)) return;
+  apply_settings();
+  redraw_all();
 }

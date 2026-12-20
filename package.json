@@ -2,23 +2,39 @@
   "name": "initiative",
   "author": "Atemporal",
   "version": "0.1.0",
-  "keywords": ["TTRPG", "roleplaying", "fantasy", "RPG", "Dice", "D20", "Critical Role", "D&D", "Dungeons & Dragons"],
+  "keywords": [
+    "TTRPG",
+    "roleplaying",
+    "fantasy",
+    "RPG",
+    "Dice",
+    "D20",
+    "Critical Role",
+    "D&D",
+    "Dungeons & Dragons"
+  ],
   "private": true,
-  "dependencies": {},
+  "dependencies": {
+    "pebble-clay": "^1.0.4"
+  },
   "pebble": {
     "displayName": "Initiative",
     "uuid": "72f69112-d354-4317-a734-617e4c48512f",
     "sdkVersion": "3",
     "enableMultiJS": true,
-    "targetPlatforms": ["emery"],
+    "targetPlatforms": [
+      "emery"
+    ],
     "watchapp": {
       "watchface": true
     },
     "messageKeys": [
-      "CLASS",
+      "THEME",
+      "DICE_STYLE",
+      "TEMP_UNIT",
+      "DISTANCE_UNIT",
       "FAMILIAR",
       "STEP_GOAL",
-      "SLEEP_OVERRIDE",
       "WEATHER_TEMP"
     ],
     "capabilities": [
@@ -81,6 +97,36 @@
           "type": "bitmap",
           "name": "IMAGE_CLOUD",
           "file": "weather/cloud.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_FAMILIAR_RAVEN",
+          "file": "familiar/raven.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_FAMILIAR_OWL",
+          "file": "familiar/owl.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_FAMILIAR_CAT",
+          "file": "familiar/cat.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_FAMILIAR_BAT",
+          "file": "familiar/bat.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_FAMILIAR_FOX",
+          "file": "familiar/fox.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_FAMILIAR_FROG",
+          "file": "familiar/frog.png"
         }
       ]
     }
