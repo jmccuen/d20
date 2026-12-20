@@ -11,7 +11,7 @@
  * watchface is dismissed, so on next launch we fetch again.
  */
 
-var Clay = require('pebble-clay');
+var Clay = require('./clay');
 var clayConfig = require('./config');
 var clay = new Clay(clayConfig);
 

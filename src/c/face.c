@@ -171,9 +171,9 @@ static TumbleHandle s_ones_tumble;
 static bool s_warm;
 
 /* Dev-only auto-roll: fires face_on_tap every DEBUG_AUTO_ROLL_MS so the
- * throw is visible without the emulator's tap simulator. Comment out for
- * production builds. */
-#define DEBUG_AUTO_ROLL
+ * throw is visible without the emulator's tap simulator. Uncomment for
+ * emulator testing only. */
+/* #define DEBUG_AUTO_ROLL */
 #define DEBUG_AUTO_ROLL_MS 5000
 
 #ifdef DEBUG_AUTO_ROLL

@@ -14,9 +14,6 @@
     "Dungeons & Dragons"
   ],
   "private": true,
-  "dependencies": {
-    "pebble-clay": "^1.0.4"
-  },
   "pebble": {
     "displayName": "Initiative",
     "uuid": "72f69112-d354-4317-a734-617e4c48512f",
