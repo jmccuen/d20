@@ -1,5 +1,5 @@
 /*
- * journey.c — campfire, winding trail, adventurer and signpost.
+ * journey.c — campfire, winding trail, adventurer and goal flag.
  *
  * Adventurer position is a fixed-point fraction of the walk span,
  * 0..TRAIL_MAX, so the slide animation is independent of the layout.
@@ -41,7 +41,6 @@ static struct {
 static GBitmap *s_idle;
 static GBitmap *s_walk[3];
 static GBitmap *s_camp;
-static GBitmap *s_sign;
 
 /* --- Slide animation ---------------------------------------------------- */
 
@@ -109,7 +108,6 @@ void journey_init(Layer *layer, int32_t step_goal) {
   s_walk[1] = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_MAGE_WALK_2);
   s_walk[2] = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_MAGE_WALK_3);
   s_camp    = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_CAMP);
-  s_sign    = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_SIGN);
 }
 
 void journey_deinit(void) {
@@ -118,7 +116,7 @@ void journey_deinit(void) {
     s_j.slide = NULL;
   }
   s_j.layer = NULL;
-  GBitmap **all[] = { &s_idle, &s_walk[0], &s_walk[1], &s_walk[2], &s_camp, &s_sign };
+  GBitmap **all[] = { &s_idle, &s_walk[0], &s_walk[1], &s_walk[2], &s_camp };
   for (unsigned i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
     if (*all[i]) { gbitmap_destroy(*all[i]); *all[i] = NULL; }
   }
@@ -168,56 +166,64 @@ static int16_t trail_y(const JourneyGeom *g, int16_t x) {
   return g->mid + (int16_t)((int32_t)g->amp * cos_lookup(a) / TRIG_MAX_RATIO);
 }
 
+/* Text centred on c by its digits (GOTHIC_18_BOLD: 5 blank rows, then
+ * 12 px digits). */
+static void label(GContext *ctx, const char *t, GPoint c, GColor color) {
+  graphics_context_set_text_color(ctx, color);
+  graphics_draw_text(ctx, t, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+    GRect(c.x - 30, c.y - 6 - 5, 60, 24),
+    GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+}
+
+/* Goal flag: a pole with a pennant in the theme accent. */
+static void draw_flag(GContext *ctx, GPoint foot) {
+  graphics_context_set_stroke_color(ctx, GColorBlack);
+  graphics_context_set_stroke_width(ctx, 2);
+  graphics_draw_line(ctx, foot, GPoint(foot.x, foot.y - 18));
+  GPoint pts[3] = {
+    GPoint(foot.x + 1, foot.y - 18),
+    GPoint(foot.x + 12, foot.y - 14),
+    GPoint(foot.x + 1, foot.y - 10),
+  };
+  GPathInfo info = { .num_points = 3, .points = pts };
+  GPath *path = gpath_create(&info);
+  if (!path) return;
+  graphics_context_set_fill_color(ctx, theme_color(THEME_ACCENT));
+  gpath_draw_filled(ctx, path);
+  graphics_context_set_stroke_width(ctx, 1);
+  gpath_draw_outline(ctx, path);
+  gpath_destroy(path);
+}
+
 void journey_draw(GContext *ctx, const char *trail_label) {
   const JourneyGeom *g = &s_j.g;
+  GColor ink = theme_color(g->ink);
 
   /* Trail: a worn path of short dashes following the curve. Sparser
    * while sleeping. */
-  graphics_context_set_stroke_color(ctx, theme_color(THEME_TRAIL));
+  graphics_context_set_stroke_color(ctx, theme_color(g->trail));
   graphics_context_set_stroke_width(ctx, 2);
   int16_t on = 4, period = s_j.sleeping ? 9 : 6;
   for (int16_t x = g->trail_x0; x < g->trail_x1; x += period) {
     int16_t e = x + on < g->trail_x1 ? x + on : g->trail_x1;
     graphics_draw_line(ctx, GPoint(x, trail_y(g, x)), GPoint(e, trail_y(g, e)));
   }
-
-  /* Signpost at the end of the trail, steps painted on the board
-   * (fixed dark ink on the fixed light wood). */
-  if (s_sign) {
-    GSize sz = gbitmap_get_bounds(s_sign).size;
-    GRect r = GRect(g->sign.x - sz.w / 2, g->sign.y - sz.h, sz.w, sz.h);
-    graphics_context_set_compositing_mode(ctx, GCompOpSet);
-    graphics_draw_bitmap_in_rect(ctx, s_sign, r);
-    GFont big = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
-    GSize tsz = graphics_text_layout_get_content_size(trail_label, big,
-      GRect(0, 0, 100, 30), GTextOverflowModeFill, GTextAlignmentLeft);
-    bool fits = tsz.w <= sz.w - 6;
-    graphics_context_set_text_color(ctx, GColorBlack);
-    graphics_draw_text(ctx, trail_label,
-      fits ? big : fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
-      GRect(r.origin.x - 4, r.origin.y + 11 - 6 - (fits ? 5 : 4), sz.w + 8, 24),
-      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
-  }
+  draw_flag(ctx, GPoint(g->trail_x1, trail_y(g, g->trail_x1) + 1));
 
   draw_bottom_centred(ctx, s_camp, g->camp.x, g->camp.y);
 
-  /* Last night's sleep beside the campfire. */
+  /* Last night's sleep by the campfire, whole hours. */
   char buf[8];
   if (s_j.sleep_secs <= 0) {
     snprintf(buf, sizeof(buf), "\xE2\x80\x94");
   } else {
-    int32_t deci = s_j.sleep_secs * 10 / 3600;
-    snprintf(buf, sizeof(buf), "%ld.%ldh", (long)(deci / 10), (long)(deci % 10));
+    snprintf(buf, sizeof(buf), "%ldh", (long)((s_j.sleep_secs + 1800) / 3600));
   }
-  graphics_context_set_text_color(ctx, theme_color(THEME_INK));
-  graphics_draw_text(ctx, buf, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-    GRect(g->sleep_label.origin.x - 6,
-          g->sleep_label.origin.y + (g->sleep_label.size.h - 12) / 2 - 5,
-          g->sleep_label.size.w + 12, 24),
-    GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  label(ctx, buf, g->sleep_label, ink);
 
   /* Adventurer on the trail: walk frames while sliding (advanced by
-   * distance so the feet match the ground), idle otherwise. */
+   * distance so the feet match the ground), idle otherwise. Today's
+   * steps travel with them, just under their feet. */
   int16_t x = g->walk_x0
             + (int16_t)((int64_t)(g->walk_x1 - g->walk_x0) * s_j.p_current / TRAIL_MAX);
   int16_t ground = trail_y(g, x) + 2;
@@ -226,9 +232,10 @@ void journey_draw(GContext *ctx, const char *trail_label) {
     frame = s_walk[(x / STRIDE_PX) % 3];
   }
   draw_bottom_centred(ctx, frame, x, ground);
+  label(ctx, trail_label, GPoint(x, ground + 9), ink);
 
   if (s_j.sleeping) {
-    graphics_context_set_text_color(ctx, theme_color(THEME_INK));
+    graphics_context_set_text_color(ctx, ink);
     graphics_draw_text(ctx, "z", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
       GRect(x + 8, ground - 44, 14, 22),
       GTextOverflowModeFill, GTextAlignmentLeft, NULL);

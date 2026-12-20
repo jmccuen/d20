@@ -169,11 +169,11 @@ static GSize bitmap_size(GBitmap *bmp) {
 
 /* --- Ribbon ------------------------------------------------------------- */
 
-void widgets_draw_familiar(GContext *ctx, GPoint c, bool bt, bool on_panel) {
+void widgets_draw_familiar(GContext *ctx, GPoint c, bool bt, bool on_page) {
   if (!s_familiar) return;
   /* Solid while the phone is connected, a faint ghost when it is not. */
   tint(s_familiar, !bt     ? theme_color(THEME_INK_FAINT)
-                 : on_panel ? theme_color(THEME_INK)
+                 : on_page  ? theme_color(THEME_PAGE_INK)
                             : theme_color(THEME_BANNER_INK));
   GSize sz = bitmap_size(s_familiar);
   draw_bitmap_at(ctx, s_familiar, GPoint(c.x - sz.w / 2, c.y - sz.h / 2));
@@ -253,9 +253,15 @@ void widgets_draw_weather(GContext *ctx, GPoint c, uint8_t icon, const char *tem
   text_centred(ctx, temp, FONT_KEY_GOTHIC_24_BOLD, 7, 16, t, GColorBlack);
 }
 
-void widgets_draw_torch(GContext *ctx, GPoint top, uint8_t pct, const char *pct_text) {
-  GBitmap *f = s_torch[widgets_torch_state(pct)];
-  draw_bitmap_at(ctx, f, GPoint(top.x - TORCH_W / 2, top.y));
-  text_centred(ctx, pct_text, FONT_KEY_GOTHIC_18_BOLD, 5, 12,
-               GPoint(top.x, top.y + TORCH_H + 7), theme_color(THEME_INK));
+void widgets_draw_torch(GContext *ctx, GPoint top, uint8_t pct,
+                        const char *pct_text, GColor ink) {
+  uint8_t state = widgets_torch_state(pct);
+  draw_bitmap_at(ctx, s_torch[state], GPoint(top.x - TORCH_W / 2, top.y));
+  /* The number burns in the flame: black reads on orange and yellow.
+   * Once the flame is down to embers there is nothing behind it, so it
+   * takes the surrounding ink instead. */
+  graphics_context_set_text_color(ctx, state <= 1 ? GColorBlack : ink);
+  graphics_draw_text(ctx, pct_text, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+    GRect(top.x - 30, top.y + 16 - 6 - 5, 60, 24),
+    GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }

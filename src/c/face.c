@@ -71,9 +71,6 @@ typedef struct {
   GPoint  heart;           /* centre */
   GPoint  weather;         /* centre of the cloud frame */
   GPoint  torch;           /* top-centre; its number sits beneath */
-  GRect   torch_plate;     /* round: plates behind torch and familiar */
-  GRect   familiar_plate;
-  GRect   journey_plate;
   JourneyGeom journey;
   GPoint  familiar;        /* round only: familiar off the ribbon */
 } Layout;
@@ -98,25 +95,27 @@ static void layout_build(GRect screen) {
   L->tray_frame = R(6);
   L->hour_r = R(38);  L->hour24_r = R(42);  L->minute_r = R(23);
   L->hour_c = GPoint(R(50), R(75));
-  L->tens_c = GPoint(R(109), R(50));
-  L->ones_c = GPoint(R(109), R(101));
+  /* Minute dice staggered (tens a little left, ones a little right) so
+   * the pair reads as one number rather than a column. */
+  L->tens_c = GPoint(R(105), R(50));
+  L->ones_c = GPoint(R(113), R(101));
 
+  /* No plates: they get cut by the bezel. Everything sits straight on
+   * the page in the page ink; only the date keeps its pill. */
   L->weather  = GPoint(R(54), R(76));
-  L->familiar = GPoint(R(210), R(76));
-  L->familiar_plate = GRect(R(192), R(58), R(36), R(34));
+  L->familiar = GPoint(R(208), R(72));
   L->heart    = GPoint(R(30), R(132));
-  L->torch    = GPoint(R(230), R(100));
-  L->torch_plate = GRect(R(208), R(98), R(44), R(70));
+  L->torch    = GPoint(R(230), R(108));
 
-  L->journey_plate = GRect(R(46), R(201), R(168), R(44));
   JourneyGeom *j = &L->journey;
-  j->camp        = GPoint(R(64), R(242));
-  j->sleep_label = GRect(R(46), R(204), R(36), R(14));
-  j->trail_x0 = R(78);   j->trail_x1 = R(186);
-  j->mid = R(233);       j->amp = R(4);
-  j->period = R(64);     j->low_x = R(122);
-  j->walk_x0 = R(92);    j->walk_x1 = R(150);
-  j->sign = GPoint(R(186), R(245));
+  j->camp        = GPoint(R(72), R(232));
+  j->sleep_label = GPoint(R(72), R(204));
+  j->trail_x0 = R(86);   j->trail_x1 = R(172);
+  j->mid = R(228);       j->amp = R(3);
+  j->period = R(60);     j->low_x = R(128);
+  j->walk_x0 = R(98);    j->walk_x1 = R(160);
+  j->ink   = THEME_PAGE_INK;
+  j->trail = THEME_PAGE_TRAIL;
   #undef R
 #else
   /* Rectangular, 200 x 228:
@@ -130,26 +129,33 @@ static void layout_build(GRect screen) {
   L->felt   = GRect(6, 6, screen.size.w - 12, 128 - 12);
   L->hour_r = 46;  L->hour24_r = 50;  L->minute_r = 27;
   L->hour_c = GPoint(62, 62);
-  L->tens_c = GPoint(150, 37);
-  L->ones_c = GPoint(150, 90);
+  /* Minute dice staggered (tens a little left, ones a little right) so
+   * the pair reads as one number rather than a column. */
+  L->tens_c = GPoint(143, 37);
+  L->ones_c = GPoint(157, 90);
 
-  /* Info area as one little scene: heart, sleep and campfire down the
-   * left; the cloud in the sky; the trail winding from the fire, under
-   * the cloud, to the signpost; the torch on the right. */
+  /* Info area as one little scene. The adventurer plus the steps under
+   * their feet take most of the height, so the scene is split across
+   * the width: campfire (sleep above it) and the trail winding to the
+   * goal flag on the left, sky above them; the cloud and, under it,
+   * the heart in the right-hand block, where the adventurer never
+   * walks, so neither number is ever covered; the torch at the right
+   * edge with the battery burning in its flame. */
   int16_t w = screen.size.w;
   L->panel   = GRect(4, 3, w - 8, L->info.size.h - 7);
-  L->heart   = GPoint(24, 19);
-  L->weather = GPoint(96, 22);
-  L->torch   = GPoint(w - 20, 5);
+  L->heart   = GPoint(132, 53);
+  L->weather = GPoint(136, 21);
+  L->torch   = GPoint(w - 18, 12);
 
   JourneyGeom *j = &L->journey;
   j->camp        = GPoint(22, 67);
-  j->sleep_label = GRect(6, 35, 36, 12);
-  j->trail_x0 = 34;   j->trail_x1 = 146;
-  j->mid = 57;        j->amp = 6;
-  j->period = 76;     j->low_x = 96;
-  j->walk_x0 = 48;    j->walk_x1 = 106;
-  j->sign = GPoint(144, 67);
+  j->sleep_label = GPoint(22, 38);
+  j->trail_x0 = 34;   j->trail_x1 = 100;
+  j->mid = 44;        j->amp = 5;
+  j->period = 70;     j->low_x = 66;
+  j->walk_x0 = 46;    j->walk_x1 = 86;
+  j->ink   = THEME_INK;
+  j->trail = THEME_TRAIL;
 #endif
 }
 
@@ -296,9 +302,6 @@ static void info_update(Layer *layer, GContext *ctx) {
   graphics_context_set_antialiased(ctx, true);
 
   if (s_lay.panel.size.w > 0) plate(ctx, s_lay.panel);
-  if (s_lay.journey_plate.size.w > 0) plate(ctx, s_lay.journey_plate);
-  if (s_lay.torch_plate.size.w > 0) plate(ctx, s_lay.torch_plate);
-  if (s_lay.familiar_plate.size.w > 0) plate(ctx, s_lay.familiar_plate);
 
   char hr[8], temp[12], batt[6], trail[12];
   if (s_state.heart_rate > 0) snprintf(hr, sizeof(hr), "%d", s_state.heart_rate);
@@ -307,12 +310,12 @@ static void info_update(Layer *layer, GContext *ctx) {
   snprintf(batt, sizeof(batt), "%d", s_state.battery_pct);
   format_trail(trail, sizeof(trail));
 
-  /* Sky first, then the ground scene (the adventurer may walk in front
-   * of the cloud's edge), then heart and torch. */
+  /* Sky first, then the ground scene, then heart and torch. */
   widgets_draw_weather(ctx, s_lay.weather, s_state.weather_icon, temp);
   journey_draw(ctx, trail);
   widgets_draw_heart(ctx, s_lay.heart, hr);
-  widgets_draw_torch(ctx, s_lay.torch, s_state.battery_pct, batt);
+  widgets_draw_torch(ctx, s_lay.torch, s_state.battery_pct, batt,
+                    theme_color(s_lay.journey.ink));
 
 #if defined(PBL_ROUND)
   widgets_draw_familiar(ctx, s_lay.familiar, s_state.bluetooth, true);

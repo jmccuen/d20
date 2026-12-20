@@ -35,8 +35,8 @@ void widgets_draw_ribbon(GContext *ctx, GRect bounds,
                          bool bluetooth);
 
 /* The familiar alone, centred on `c`; faint when bluetooth is false.
- * on_panel: drawn on a panel plate (panel ink) rather than the banner. */
-void widgets_draw_familiar(GContext *ctx, GPoint c, bool bluetooth, bool on_panel);
+ * on_page: drawn straight on the page (round) rather than the banner. */
+void widgets_draw_familiar(GContext *ctx, GPoint c, bool bluetooth, bool on_page);
 
 /* Torch frame for a battery percentage: 0 full .. 3 out. */
 uint8_t widgets_torch_state(uint8_t pct);
@@ -47,7 +47,9 @@ uint8_t widgets_torch_state(uint8_t pct);
  *   weather — a cloud dressed for the weather centred on c, the
  *             temperature written on the cloud
  *   torch   — 2x torch whose flame burns down with the battery; top is
- *             the top-centre of the sprite, the number sits beneath it */
+ *             the top-centre of the sprite; the number burns in the
+ *             flame (`ink` once the flame is down to embers) */
 void widgets_draw_heart(GContext *ctx, GPoint c, const char *bpm);
 void widgets_draw_weather(GContext *ctx, GPoint c, uint8_t icon, const char *temp);
-void widgets_draw_torch(GContext *ctx, GPoint top, uint8_t pct, const char *pct_text);
+void widgets_draw_torch(GContext *ctx, GPoint top, uint8_t pct,
+                        const char *pct_text, GColor ink);

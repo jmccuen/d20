@@ -1,8 +1,8 @@
 /*
  * journey.h — the adventure scene: a campfire at the trailhead (the
  * sleep indicator, with last night's hours), a winding trail, the
- * adventurer walking it as steps accumulate, and a signpost at the end
- * with today's steps (or distance) painted on it.
+ * adventurer walking it as steps accumulate with today's steps (or
+ * distance) under their feet, and a goal flag at the end.
  *
  * The scene's geometry comes from face.c's layout, so the same code
  * serves the rectangular and round faces. journey.c owns the walk
@@ -13,10 +13,11 @@
 #pragma once
 
 #include <pebble.h>
+#include "theme.h"
 
 typedef struct {
   GPoint  camp;         /* bottom-centre of the campfire, on the ground */
-  GRect   sleep_label;  /* "6.2h", centred in this box */
+  GPoint  sleep_label;  /* centre of "6h" */
 
   /* The winding trail: y(x) = mid + amp * cos(2*pi * (x - low_x) / period),
    * so it is lowest (furthest down the screen) at low_x. */
@@ -24,8 +25,10 @@ typedef struct {
   int16_t mid, amp, period, low_x;
 
   int16_t walk_x0;      /* adventurer x at 0 steps */
-  int16_t walk_x1;      /* adventurer x at the goal */
-  GPoint  sign;         /* bottom-centre of the signpost carrying the steps */
+  int16_t walk_x1;      /* adventurer x at the goal; the flag stands at
+                           trail_x1 */
+  ThemeRole ink;        /* text colour: THEME_INK on a panel, */
+  ThemeRole trail;      /* THEME_PAGE_* straight on the page */
 } JourneyGeom;
 
 void journey_init(Layer *layer, int32_t step_goal);

@@ -2,13 +2,12 @@
 gen_icons.py — build the info-area sprites.
 
 Writes into resources/:
-  scene/heart_lg.png                 34x30 heart; the BPM is written inside
+  scene/heart_lg.png                 30x26 heart; the BPM is written inside
   scene/sky.png                      6 frames of 60x38: a cloud big enough
                                      to carry the temperature, dressed for
                                      the weather (clear, partly, cloudy,
                                      rain, snow, storm)
   scene/torch_lg.png                 4 frames of 28x48 (the torch, 2x)
-  scene/sign.png                     48x36 signpost; steps are painted on it
   scene/mage_*.png, scene/camp.png   the original mage and camp art,
                                      scaled 2x (nearest neighbour)
 
@@ -127,7 +126,7 @@ TAN, LTAN, DTAN = rgb(0xFFAA55), rgb(0xFFFFAA), rgb(0xAA5500)
 CREAM = rgb(0xFFFFFF)
 
 
-def heart_lg(w=34, h=30):
+def heart_lg(w=30, h=26):
     sx, sy = w / 16, h / 14
 
     def inside(x, y):
@@ -141,9 +140,9 @@ def heart_lg(w=34, h=30):
         return abs(x - 8) <= 7.6 * (13.8 - y) / 8.6
 
     def shade(x, y):
-        if (x - 9) ** 2 + (y - 8) ** 2 < 9:
+        if (x - 8) ** 2 + (y - 7) ** 2 < 7:
             return PINK
-        if y > 17 and x > 19 and (x - 17) + (y - 15) > 8:
+        if y > 15 and x > 17 and (x - 15) + (y - 13) > 7:
             return DRED
         return None
     return raster(w, h, inside, RED, shade=shade)
@@ -234,27 +233,6 @@ def torch_lg():
     return t.resize((t.width * 2, t.height * 2), Image.NEAREST)
 
 
-def sign(w=48, h=36):
-    """Wooden signpost: a board (rows 0..20) on a post down to the ground."""
-    f = Image.new("RGBA", (w, h), CLEAR)
-    cx = w // 2
-    for y in range(18, h):
-        for x in range(cx - 2, cx + 2):
-            edge = x in (cx - 2, cx + 1) or y == h - 1
-            f.putpixel((x, y), K if edge else (DTAN if y % 4 else DBROWN))
-
-    def inside(x, y):
-        return 1 <= x <= w - 1 and 1 <= y <= 21
-    board = raster(w, h, inside, LTAN,
-                   shade=lambda x, y: (TAN if y >= 19 else None))
-    f.alpha_composite(board)
-    # nail heads
-    for x in (4, w - 5):
-        f.putpixel((x, 4), DTAN)
-        f.putpixel((x, 18), DTAN)
-    return f
-
-
 def scale2(src, dst):
     im = Image.open(os.path.join(RES, src)).convert("RGBA")
     im = im.resize((im.width * 2, im.height * 2), Image.NEAREST)
@@ -273,7 +251,6 @@ def main():
     save(heart_lg(), "scene/heart_lg.png")
     save(sky_frames(), "scene/sky.png")
     save(torch_lg(), "scene/torch_lg.png")
-    save(sign(), "scene/sign.png")
     os.makedirs(os.path.join(RES, "scene"), exist_ok=True)
     for n in ("idle_1", "walk_1", "walk_2", "walk_3"):
         scale2(f"mage/{n}.png", f"scene/mage_{n}.png")

@@ -39,7 +39,8 @@
     ],
     "capabilities": [
       "health",
-      "configurable"
+      "configurable",
+      "location"
     ],
     "resources": {
       "media": [
@@ -98,11 +99,6 @@
           "type": "bitmap",
           "name": "IMAGE_TORCH_LG",
           "file": "scene/torch_lg.png"
-        },
-        {
-          "type": "bitmap",
-          "name": "IMAGE_SIGN",
-          "file": "scene/sign.png"
         },
         {
           "type": "bitmap",

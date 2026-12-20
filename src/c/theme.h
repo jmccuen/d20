@@ -55,6 +55,8 @@ typedef enum {
   THEME_HEART,
   THEME_HEART_INK,
   THEME_ACCENT,         /* trail-end sigil */
+  THEME_PAGE_INK,       /* text drawn straight on BG_BODY (round face) */
+  THEME_PAGE_TRAIL,     /* trail drawn straight on BG_BODY */
 
   /* Ribbon. BANNER_BODY / SHADE / LINE recolour the banner bitmap's
    * palette; GColorClear in BANNER_BODY means "leave the art as drawn". */
