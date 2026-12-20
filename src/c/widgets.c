@@ -229,11 +229,13 @@ void widgets_draw_heart(GContext *ctx, GPoint c, const char *bpm) {
 void widgets_draw_weather(GContext *ctx, GPoint c, uint8_t icon, const char *temp) {
   if (icon >= WEATHER_COUNT) icon = WEATHER_CLOUDY;
   draw_centred(ctx, s_weather[icon], c);
-  /* The cloud body spans rows 13..29 of the frame (centre 21); the clear
-   * sky's wisp sits lower and to the right. Fixed black on the fixed
-   * white / grey cloud art. */
-  GPoint t = GPoint(c.x, c.y - SKY_H / 2 + 21);
-  if (icon == WEATHER_CLEAR) t = GPoint(c.x + 7, c.y - SKY_H / 2 + 25);
+  /* Centred on the whole cloud as the eye reads it, puffs included
+   * (rows ~1..29 of the frame, so row 17), not on the flat lower body:
+   * measured on a watch, body-centred digits look low and touch the
+   * shadow line. The clear sky's wisp sits 4 px lower and 7 px right.
+   * Fixed black on the fixed white / grey cloud art. */
+  GPoint t = GPoint(c.x, c.y - SKY_H / 2 + 17);
+  if (icon == WEATHER_CLEAR) t = GPoint(c.x + 7, c.y - SKY_H / 2 + 21);
   text_draw(ctx, temp, TEXT_24, t, TEXT_CENTRE, GColorBlack);
 }
 
