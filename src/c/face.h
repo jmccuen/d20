@@ -24,9 +24,10 @@ void face_on_health(HealthEventType event);
 void face_on_tap(AccelAxisType axis, int32_t direction);
 void face_on_bluetooth(bool connected);
 
-/* Weather temperature in degrees Celsius, pushed from PebbleKit JS.
- * Converted to the user's unit at draw time. */
-void face_on_weather(int16_t temp_c);
+/* Weather pushed from PebbleKit JS: temperature in degrees Celsius
+ * (converted to the user's unit at draw time) and a WeatherIcon, or -1
+ * to keep the current icon. Persisted for the next launch. */
+void face_on_weather(int16_t temp_c, int16_t icon);
 
 /* An AppMessage that may carry settings from the config page. */
 void face_on_settings(DictionaryIterator *iter);

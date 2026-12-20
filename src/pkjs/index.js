@@ -17,6 +17,20 @@ var clay = new Clay(clayConfig);
 
 var WEATHER_REFRESH_MS = 30 * 60 * 1000;
 
+/* Open-Meteo reports WMO weather codes; the watch has six icons, in the
+ * order of the WeatherIcon enum in src/c/widgets.h. */
+var ICON_CLEAR = 0, ICON_PARTLY = 1, ICON_CLOUDY = 2,
+    ICON_RAIN = 3, ICON_SNOW = 4, ICON_STORM = 5;
+
+function iconForWmoCode(code) {
+  if (code === 0) return ICON_CLEAR;
+  if (code === 1 || code === 2) return ICON_PARTLY;
+  if (code >= 95) return ICON_STORM;
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return ICON_SNOW;
+  if (code >= 51 && code <= 82) return ICON_RAIN;
+  return ICON_CLOUDY;   /* 3 overcast, 45/48 fog, anything unknown */
+}
+
 function fetchWeather() {
   if (!navigator.geolocation) {
     console.log('geolocation unavailable');
@@ -40,8 +54,9 @@ function fetchWeather() {
         try {
           var data = JSON.parse(xhr.responseText);
           var temp = Math.round(data.current_weather.temperature);
+          var icon = iconForWmoCode(data.current_weather.weathercode);
           Pebble.sendAppMessage(
-            { 'WEATHER_TEMP': temp },
+            { 'WEATHER_TEMP': temp, 'WEATHER_CODE': icon },
             function onSent() { console.log('weather sent: ' + temp + 'C'); },
             function onFail(e) {
               console.log('weather send failed: ' + JSON.stringify(e));

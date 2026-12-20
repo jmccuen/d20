@@ -23,6 +23,12 @@ typedef enum {
 } DistUnit;
 
 typedef enum {
+  HOUR_MODE_WATCH,   /* follow clock_is_24h_style() */
+  HOUR_MODE_12,      /* D12, 1..12 */
+  HOUR_MODE_24,      /* D20, 0..23 */
+} HourMode;
+
+typedef enum {
   FAMILIAR_RAVEN,
   FAMILIAR_OWL,
   FAMILIAR_CAT,
@@ -38,6 +44,7 @@ typedef struct {
   uint8_t  temp_unit;    /* TempUnit */
   uint8_t  dist_unit;    /* DistUnit */
   uint8_t  familiar;     /* Familiar */
+  uint8_t  hour_mode;    /* HourMode */
   int32_t  step_goal;
 } Settings;
 
@@ -45,6 +52,9 @@ typedef struct {
 void settings_load(void);
 
 const Settings *settings_get(void);
+
+/* True if the hour die should show 24-hour time. */
+bool settings_use_24h(void);
 
 /* Applies any settings found in `iter` and persists them. Returns true
  * if anything changed. */

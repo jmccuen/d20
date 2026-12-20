@@ -12,13 +12,16 @@
 #   tools/preview/run.sh            # static: themes, dice styles, all hour values
 #   tools/preview/run.sh throw      # tap throw, frame by frame
 #   tools/preview/run.sh tick       # 10:59 -> 11:00 roll-over
+#   tools/preview/run.sh throw24    # throw with the 24-hour D20
+#   tools/preview/run.sh static gabbro   # same, on the round Pebble Round 2
 #
-# Output: tools/preview/build/<scenario>/
+# Output: tools/preview/build/<platform>/<scenario>/
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 scenario="${1:-static}"
-build="$here/build"
+platform="${2:-emery}"    # emery (200x228) or gabbro (260x260 round)
+build="$here/build/$platform"
 mkdir -p "$build"
 
 python "$here/gen_res.py" "$root" "$build"
@@ -26,10 +29,15 @@ python "$here/gen_res.py" "$root" "$build"
 CC="${CC:-python -m ziglang cc}"
 # main.c is replaced by preview.c's driver.
 srcs=$(ls "$root"/src/c/*.c | grep -v '/main\.c$')
-$CC -std=c11 -O1 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function \
+case "$platform" in
+  gabbro) plat="-DPBL_ROUND -DPBL_DISPLAY_WIDTH=260 -DPBL_DISPLAY_HEIGHT=260" ;;
+  *)      plat="" ;;
+esac
+$CC $plat -std=c11 -O1 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function \
   -Wno-missing-field-initializers \
   -I"$build" -I"$here" -I"$root/src/c" \
   -o "$build/preview.exe" "$here/preview.c" "$here/mock.c" $srcs
 
+rm -rf "$build/$scenario"   # no stale frames from a longer earlier run
 "$build/preview.exe" "$build/$scenario.log" "$scenario" 2>/dev/null
 python "$here/render.py" "$build/$scenario.log" "$build/$scenario" "$root" 2

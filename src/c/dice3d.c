@@ -38,7 +38,7 @@
 #define UNIT       4096    /* 1.0 in model fixed point */
 #define ONE        16384   /* 1.0 in matrix fixed point (Q14) */
 #define MAX_VERTS  20
-#define MAX_FACES  12
+#define MAX_FACES  20
 #define MAX_FACE_VERTS 5
 
 typedef struct {
@@ -71,16 +71,20 @@ typedef struct {
 #define LIGHT_Y  (2465)
 #define LIGHT_Z  (2548)
 
-/* How much of a face's incircle a numeral may fill, in percent. Side
- * numerals are kept small so they read as engraving, not as the time. */
-#define GLYPH_FILL_ACTIVE 86
-#define GLYPH_FILL_SIDE   58
+/* How much of a face's incircle a numeral's bounding circle may fill, in
+ * percent, before the stroke margin below is taken off. Side numerals
+ * are kept small so they read as engraving, not as the time. */
+#define GLYPH_FILL_ACTIVE 92
+#define GLYPH_FILL_SIDE   62
+
+/* Extra clearance between a numeral's strokes and the face edges, in
+ * px, on top of half the stroke width. Keeps the time off the edges. */
+#define GLYPH_MARGIN_PX   1
 
 /* Stroke weights. */
 #define STROKE_SILHOUETTE   2
 #define STROKE_CREASE       1
 #define STROKE_ACTIVE       3
-#define STROKE_ACTIVE_MOVING 2
 #define STROKE_SIDE         1
 
 /* --- Model lookup ------------------------------------------------------- */
@@ -98,6 +102,10 @@ static void model_for(DieType type, Model *m) {
     m->verts = d12_verts;  m->n_verts = 20;
     m->faces = d12_faces;  m->n_faces = 12;
     m->inradius = D12_FACE_INRADIUS;
+  } else if (type == DIE_HOUR24) {
+    m->verts = d20_verts;  m->n_verts = 12;
+    m->faces = d20_faces;  m->n_faces = 20;
+    m->inradius = D20_FACE_INRADIUS;
   } else {
     m->verts = d10_verts;  m->n_verts = 12;
     m->faces = d10_faces;  m->n_faces = 10;
@@ -105,9 +113,25 @@ static void model_for(DieType type, Model *m) {
   }
 }
 
-static const DFace *face_for_value(const Model *m, int16_t value) {
+/* The 24-hour die cheats: it has 20 faces (base labels 0..19) but must
+ * show 0..23. Labels are drawn as (base + offset) mod 24, with offset 0
+ * for hours 0..19 and 20 for hours 20..23. Every face still shows a
+ * distinct number, the hour is always on the face we turn to the camera,
+ * and the labels only shift twice a day (at 20:00 and 00:00). */
+static int16_t label_offset(DieType type, int16_t value) {
+  return (type == DIE_HOUR24 && value >= 20) ? 20 : 0;
+}
+
+static int16_t face_label(DieType type, int16_t value, const DFace *f) {
+  if (type != DIE_HOUR24) return f->value;
+  return (int16_t)((f->value + label_offset(type, value)) % 24);
+}
+
+static const DFace *face_for_value(DieType type, const Model *m,
+                                   int16_t value) {
+  int16_t base = value - label_offset(type, value);
   for (int f = 0; f < m->n_faces; f++) {
-    if (m->faces[f].value == value) return &m->faces[f];
+    if (m->faces[f].value == base) return &m->faces[f];
   }
   return &m->faces[0];
 }
@@ -176,7 +200,7 @@ static DVec mat_apply(const DieMat *m, DVec v) {
 void dice3d_rest_pose(DieType type, int16_t value, DieMat *out) {
   Model m;
   model_for(type, &m);
-  const DFace *f = face_for_value(&m, value);
+  const DFace *f = face_for_value(type, &m, value);
   /* Rows (right, up, normal): the face normal lands on +z and the
    * numeral's up axis on +y. UNIT -> Q14 is a factor of 4. */
   out->m[0] = f->right.x * 4;  out->m[1] = f->right.y * 4;  out->m[2] = f->right.z * 4;
@@ -189,6 +213,46 @@ void dice3d_rotate(const int16_t axis[3], int32_t angle,
   DieMat r;
   mat_axis_angle(axis, angle, &r);
   mat_mul(&r, base, out);
+}
+
+void dice3d_compose(const DieMat *a, const DieMat *b, DieMat *out) {
+  mat_mul(a, b, out);
+}
+
+void dice3d_transpose(const DieMat *a, DieMat *out) {
+  DieMat r;
+  for (int i = 0; i < 3; i++) {
+    for (int j = 0; j < 3; j++) r.m[i * 3 + j] = a->m[j * 3 + i];
+  }
+  *out = r;
+}
+
+/* Scales a Q14 row to unit length. */
+static void row_normalize(int32_t v[3]) {
+  uint32_t sq = (uint32_t)(v[0] * v[0]) + (uint32_t)(v[1] * v[1])
+              + (uint32_t)(v[2] * v[2]);
+  int32_t len = (int32_t)isqrt32(sq);
+  if (len == 0) return;
+  for (int k = 0; k < 3; k++) v[k] = v[k] * ONE / len;
+}
+
+void dice3d_orthonormalize(DieMat *m) {
+  int32_t r0[3] = { m->m[0], m->m[1], m->m[2] };
+  int32_t r1[3] = { m->m[3], m->m[4], m->m[5] };
+  row_normalize(r0);
+  int32_t d = (r0[0] * r1[0] + r0[1] * r1[1] + r0[2] * r1[2]) >> 14;
+  for (int k = 0; k < 3; k++) r1[k] -= (d * r0[k]) >> 14;
+  row_normalize(r1);
+  int32_t r2[3] = {
+    (r0[1] * r1[2] - r0[2] * r1[1]) >> 14,
+    (r0[2] * r1[0] - r0[0] * r1[2]) >> 14,
+    (r0[0] * r1[1] - r0[1] * r1[0]) >> 14,
+  };
+  for (int k = 0; k < 3; k++) {
+    m->m[k]     = (int16_t)r0[k];
+    m->m[3 + k] = (int16_t)r1[k];
+    m->m[6 + k] = (int16_t)r2[k];
+  }
 }
 
 static int16_t sign_of(int32_t v) {
@@ -270,7 +334,7 @@ typedef struct {
   int16_t  qy[MAX_VERTS];
   GPoint   px[MAX_VERTS];     /* final screen pixels */
   int32_t  area2[MAX_FACES];  /* 2 x projected area, Q4 px^2 */
-  uint16_t visible;           /* bit f set = face f drawn */
+  uint32_t visible;           /* bit f set = face f drawn */
 } Scene;
 
 /* Perspective projection of a camera-space point to Q4 px (y up),
@@ -307,7 +371,7 @@ static void scene_build(const Die *die, Scene *sc) {
       a2 += (int32_t)sc->qx[a] * sc->qy[b] - (int32_t)sc->qx[b] * sc->qy[a];
     }
     sc->area2[f] = a2;
-    if (a2 > AREA2_MIN) sc->visible |= (uint16_t)(1u << f);
+    if (a2 > AREA2_MIN) sc->visible |= 1u << f;
   }
 }
 
@@ -378,10 +442,10 @@ static void glyph_extent(int digit, int *lo, int *hi) {
 }
 
 static void draw_numeral(GContext *ctx, const Die *die, const Scene *sc,
-                         const DFace *face, int fill_pct, bool underline) {
+                         const DFace *face, int value, int fill_pct,
+                         int stroke, bool underline) {
   int digits[2];
   int n_digits = 0;
-  int value = face->value;
   if (value >= 10) digits[n_digits++] = value / 10;
   digits[n_digits++] = value % 10;
 
@@ -392,13 +456,18 @@ static void draw_numeral(GContext *ctx, const Die *die, const Scene *sc,
     width += hi - lo;
   }
 
-  /* Size the numeral so the half-diagonal of its box is fill_pct
-   * percent of the face incircle. `unit` is one grid step in model
-   * fixed point. */
+  /* Size the numeral so its box's half-diagonal, plus half the stroke
+   * and a margin, fits inside fill_pct of the face incircle. `unit` is
+   * one grid step in model fixed point. The underline bar hangs below
+   * the box, so it counts toward the height. */
+  int box_h = GLYPH_H + (underline ? 10 : 0);
   int32_t half_diag16 = (int32_t)isqrt32((uint32_t)(width * 8) * (width * 8)
-                                         + (GLYPH_H * 8) * (GLYPH_H * 8));
-  int32_t unit = (int32_t)sc->model.inradius * 16 * fill_pct
-               / (100 * half_diag16);
+                                         + (box_h * 8) * (box_h * 8));
+  int32_t margin = (int32_t)(stroke + 2 * GLYPH_MARGIN_PX) * UNIT
+                 / (2 * die->radius);
+  int32_t room = (int32_t)sc->model.inradius * fill_pct / 100 - margin;
+  if (room < UNIT / 32) room = UNIT / 32;
+  int32_t unit = room * 16 / half_diag16;
 
   /* Project the face frame once: origin plus one quarter-unit step
    * along each axis. Numeral points are then affine combinations — the
@@ -421,6 +490,7 @@ static void draw_numeral(GContext *ctx, const Die *die, const Scene *sc,
       oy + ((gx2) * unit * duy + (gy2) * unit * dvy) / (2 * (UNIT / 4)))
 
   int pen_x = 0;
+  int y_shift = underline ? 5 : 0;   /* keep digit + bar centred */
   for (int i = 0; i < n_digits; i++) {
     int lo, hi;
     glyph_extent(digits[i], &lo, &hi);
@@ -434,7 +504,7 @@ static void draw_numeral(GContext *ctx, const Die *die, const Scene *sc,
         continue;
       }
       int32_t gx2 = 2 * (pen_x + g[0] - lo) - width;
-      int32_t gy2 = 2 * g[1] - GLYPH_H;
+      int32_t gy2 = 2 * g[1] - GLYPH_H + y_shift;
       GPoint p = GLYPH_PX(gx2, gy2);
       if (have_prev) graphics_draw_line(ctx, prev, p);
       prev = p;
@@ -446,11 +516,27 @@ static void draw_numeral(GContext *ctx, const Die *die, const Scene *sc,
 
   if (underline) {
     /* Bar under 6 and 9 so they can be told apart on a side face. */
-    GPoint a = GLYPH_PX(2 - width, -GLYPH_H - 5);
-    GPoint b = GLYPH_PX(width - 2, -GLYPH_H - 5);
+    GPoint a = GLYPH_PX(2 - width, -GLYPH_H - 5 + y_shift);
+    GPoint b = GLYPH_PX(width - 2, -GLYPH_H - 5 + y_shift);
     graphics_draw_line(ctx, a, b);
   }
   #undef GLYPH_PX
+}
+
+/* Rough perceived brightness of a 64-colour GColor (0..24). */
+static int luma(GColor c) {
+  return c.r * 3 + c.g * 4 + c.b;
+}
+
+/* The lightest or darkest step of the die ramp, whichever stands out
+ * more against ramp step `fill_step`. */
+static GColor contrast_ink(int fill_step) {
+  GColor fill  = theme_color((ThemeRole)(THEME_DIE_FACE_0 + fill_step));
+  GColor light = theme_color(THEME_DIE_FACE_0);
+  GColor dark  = theme_color(THEME_DIE_FACE_4);
+  int dl = luma(light) - luma(fill);
+  int dd = luma(fill) - luma(dark);
+  return (dl > dd) ? light : dark;
 }
 
 /* --- Public draw -------------------------------------------------------- */
@@ -518,30 +604,27 @@ void dice3d_draw(GContext *ctx, const Die *die) {
     }
   }
 
-  /* Pass 4: numerals. The face carrying die->value gets the heavy
-   * stroke in the die's ink colour. Every other face that is turned far
-   * enough toward the camera gets a light numeral one ramp step off its
-   * fill, so it reads as engraving and never competes with the time. */
-  int32_t side_min_area2 = (int32_t)die->radius * die->radius * 110;
+  /* Pass 4: numerals. At rest, the face showing die->value gets the
+   * heavy stroke in the die's ink. Every other face — and every face
+   * while the die is moving, so a roll doesn't give away the result —
+   * gets a small, thin numeral in whichever end of the ramp contrasts
+   * most with that face's fill. */
+  int32_t side_min_area2 = (int32_t)die->radius * die->radius * 90;
   for (int f = 0; f < m->n_faces; f++) {
     if (!(sc.visible & (1u << f))) continue;
     const DFace *face = &m->faces[f];
-    if (face->value == die->value) {
-      /* The value being shown — or, mid-roll, the one the die will
-       * land on, drawn lighter so it can be tracked as it turns. */
+    int16_t label = face_label(die->type, die->value, face);
+    bool underline = (label == 6 || label == 9);
+    if (!die->moving && label == die->value) {
       graphics_context_set_stroke_color(ctx, theme_color(THEME_DIE_INK));
-      graphics_context_set_stroke_width(ctx,
-        die->moving ? STROKE_ACTIVE_MOVING : STROKE_ACTIVE);
-      draw_numeral(ctx, die, &sc, face, GLYPH_FILL_ACTIVE, false);
+      graphics_context_set_stroke_width(ctx, STROKE_ACTIVE);
+      draw_numeral(ctx, die, &sc, face, label, GLYPH_FILL_ACTIVE,
+                   STROKE_ACTIVE, false);
     } else if (sc.area2[f] > side_min_area2) {
-      /* One ramp step darker (or lighter, on the darkest faces): a
-       * faint engraving rather than a second readout. */
-      int tone = (step[f] <= 3) ? step[f] + 1 : step[f] - 1;
-      graphics_context_set_stroke_color(ctx,
-        theme_color((ThemeRole)(THEME_DIE_FACE_0 + tone)));
+      graphics_context_set_stroke_color(ctx, contrast_ink(step[f]));
       graphics_context_set_stroke_width(ctx, STROKE_SIDE);
-      draw_numeral(ctx, die, &sc, face, GLYPH_FILL_SIDE,
-                   face->value == 6 || face->value == 9);
+      draw_numeral(ctx, die, &sc, face, label, GLYPH_FILL_SIDE,
+                   STROKE_SIDE, underline);
     }
   }
 }

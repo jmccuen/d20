@@ -10,11 +10,16 @@
 
 #define PBL_COLOR 1
 #define PBL_HEALTH 1
+#ifndef PBL_DISPLAY_WIDTH
+#define PBL_DISPLAY_WIDTH 200
+#define PBL_DISPLAY_HEIGHT 228
+#endif
 #define PBL_IF_COLOR_ELSE(a, b) (a)
 
 typedef struct { int16_t x, y; } GPoint;
 typedef struct { int16_t w, h; } GSize;
 typedef struct { GPoint origin; GSize size; } GRect;
+GPoint grect_center_point(const GRect *r);
 #define GPoint(x, y) ((GPoint){ (x), (y) })
 #define GSize(w, h) ((GSize){ (w), (h) })
 #define GRect(x, y, w, h) ((GRect){ { (x), (y) }, { (w), (h) } })
@@ -31,6 +36,7 @@ typedef const char *GFont;
 #define FONT_KEY_GOTHIC_14_BOLD "G14B"
 #define FONT_KEY_GOTHIC_18_BOLD "G18B"
 #define FONT_KEY_GOTHIC_24_BOLD "G24B"
+#define FONT_KEY_GOTHIC_28_BOLD "G28B"
 GFont fonts_get_system_font(const char *key);
 
 typedef enum { GCornerNone = 0, GCornersAll = 15 } GCornerMask;
@@ -56,6 +62,9 @@ void graphics_fill_rect(GContext *ctx, GRect r, uint16_t radius, GCornerMask m);
 void graphics_fill_circle(GContext *ctx, GPoint c, uint16_t r);
 void graphics_draw_circle(GContext *ctx, GPoint c, uint16_t r);
 void graphics_draw_line(GContext *ctx, GPoint a, GPoint b);
+void graphics_draw_pixel(GContext *ctx, GPoint p);
+GSize graphics_text_layout_get_content_size(const char *t, GFont f, GRect box,
+                                            GTextOverflowMode m, GTextAlignment a);
 void graphics_draw_text(GContext *ctx, const char *t, GFont f, GRect r,
                         GTextOverflowMode m, GTextAlignment a, GTextAttributes *attr);
 
@@ -132,7 +141,9 @@ typedef struct { uint32_t key; TupleType type; uint16_t length;
 typedef struct DictionaryIterator DictionaryIterator;
 Tuple *dict_find(const DictionaryIterator *it, uint32_t key);
 enum { MESSAGE_KEY_THEME = 1, MESSAGE_KEY_DICE_STYLE, MESSAGE_KEY_TEMP_UNIT, MESSAGE_KEY_DISTANCE_UNIT,
-       MESSAGE_KEY_FAMILIAR, MESSAGE_KEY_STEP_GOAL, MESSAGE_KEY_WEATHER_TEMP };
+       MESSAGE_KEY_FAMILIAR, MESSAGE_KEY_STEP_GOAL, MESSAGE_KEY_HOUR_MODE, MESSAGE_KEY_WEATHER_TEMP,
+       MESSAGE_KEY_WEATHER_CODE };
+bool clock_is_24h_style(void);
 
 bool persist_exists(uint32_t key);
 int persist_read_data(uint32_t key, void *buf, size_t n);

@@ -14,7 +14,7 @@
 #include <stdlib.h>
 
 #define PERSIST_KEY       1
-#define SETTINGS_VERSION  1
+#define SETTINGS_VERSION  2
 
 typedef struct {
   uint8_t  version;
@@ -29,6 +29,7 @@ static void set_defaults(Settings *s) {
   s->temp_unit  = TEMP_UNIT_C;
   s->dist_unit  = DIST_UNIT_STEPS;
   s->familiar   = FAMILIAR_RAVEN;
+  s->hour_mode  = HOUR_MODE_WATCH;
   s->step_goal  = 10000;
 }
 
@@ -38,6 +39,7 @@ static void clamp(Settings *s) {
   if (s->temp_unit > TEMP_UNIT_F)        s->temp_unit = TEMP_UNIT_C;
   if (s->dist_unit > DIST_UNIT_MI)       s->dist_unit = DIST_UNIT_STEPS;
   if (s->familiar >= FAMILIAR_COUNT)     s->familiar = FAMILIAR_RAVEN;
+  if (s->hour_mode > HOUR_MODE_24)       s->hour_mode = HOUR_MODE_WATCH;
   if (s->step_goal < 1000)               s->step_goal = 1000;
   if (s->step_goal > 100000)             s->step_goal = 100000;
 }
@@ -55,6 +57,14 @@ void settings_load(void) {
 
 const Settings *settings_get(void) {
   return &s_settings;
+}
+
+bool settings_use_24h(void) {
+  switch (s_settings.hour_mode) {
+    case HOUR_MODE_12: return false;
+    case HOUR_MODE_24: return true;
+    default:           return clock_is_24h_style();
+  }
 }
 
 static bool tuple_int(Tuple *t, int32_t *out) {
@@ -87,6 +97,7 @@ bool settings_apply(DictionaryIterator *iter) {
   if (tuple_int(dict_find(iter, MESSAGE_KEY_DISTANCE_UNIT), &v)) { next.dist_unit  = (uint8_t)v; seen = true; }
   if (tuple_int(dict_find(iter, MESSAGE_KEY_FAMILIAR), &v))      { next.familiar   = (uint8_t)v; seen = true; }
   if (tuple_int(dict_find(iter, MESSAGE_KEY_STEP_GOAL), &v))     { next.step_goal  = v;          seen = true; }
+  if (tuple_int(dict_find(iter, MESSAGE_KEY_HOUR_MODE), &v))     { next.hour_mode  = (uint8_t)v; seen = true; }
   if (!seen) return false;
 
   clamp(&next);
@@ -95,6 +106,7 @@ bool settings_apply(DictionaryIterator *iter) {
       next.temp_unit == s_settings.temp_unit &&
       next.dist_unit == s_settings.dist_unit &&
       next.familiar == s_settings.familiar &&
+      next.hour_mode == s_settings.hour_mode &&
       next.step_goal == s_settings.step_goal) {
     return false;
   }

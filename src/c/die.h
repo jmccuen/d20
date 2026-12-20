@@ -18,6 +18,7 @@
 
 typedef enum {
   DIE_HOUR,   /* 1..12; rendered as a D12 dodecahedron           */
+  DIE_HOUR24, /* 0..23; rendered as a D20 icosahedron (relabelled) */
   DIE_TENS,   /* 0..5;  rendered as a D10 trapezohedron           */
   DIE_ONES,   /* 0..9;  rendered as a D10 trapezohedron           */
 } DieType;

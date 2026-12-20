@@ -56,6 +56,15 @@ module.exports = [
     items: [
       { type: 'heading', defaultValue: 'Units' },
       {
+        type: 'radiogroup', messageKey: 'HOUR_MODE', label: 'Hour die', defaultValue: '0',
+        description: '24-hour time rolls a D20 instead of a D12.',
+        options: [
+          { label: 'Follow watch setting', value: '0' },
+          { label: '12-hour (D12)', value: '1' },
+          { label: '24-hour (D20)', value: '2' }
+        ]
+      },
+      {
         type: 'radiogroup', messageKey: 'TEMP_UNIT', label: 'Temperature', defaultValue: '0',
         options: [
           { label: 'Celsius (°C)', value: '0' },

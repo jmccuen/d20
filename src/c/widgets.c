@@ -1,9 +1,14 @@
 /*
- * widgets.c — ribbon (banner + familiar + feather + date) and the heart
- * and torch widgets drawn over the info area.
+ * widgets.c — ribbon (banner + familiar + feather + date), the familiar
+ * on its own (round layout), and the stat chips.
  *
- * Bitmap ownership lives here: widgets_init loads the banner, feather and
- * torch atlas; widgets_apply_theme loads the chosen familiar and
+ * A chip is an icon plus a big number, laid out either side by side
+ * (rectangular layout) or stacked (round layout's side columns). Chips
+ * keep every number in a fixed place at one size, which is most of what
+ * makes a face readable at a glance.
+ *
+ * Bitmap ownership lives here: widgets_init loads the banner, feather
+ * and icon sheets; widgets_apply_theme loads the chosen familiar and
  * recolours the palettised bitmaps; widgets_deinit releases everything.
  *
  * Recolouring: the banner and familiar are palettised bitmaps, so a
@@ -16,19 +21,21 @@
 #include "settings.h"
 #include "theme.h"
 
-/* Torch atlas is 256x64 — 4 frames of 64x64, left to right:
- * full / half / embers / dark. */
-#define TORCH_FRAME_W   64
-#define TORCH_FRAME_H   64
-#define TORCH_N_FRAMES  4
-
 #define MAX_PALETTE 16
+
+#define WEATHER_W  22
+#define WEATHER_H  16
+#define TORCH_W    14
+#define TORCH_H    24
 
 static GBitmap *s_banner;
 static GBitmap *s_feather;
 static GBitmap *s_familiar;
+static GBitmap *s_heart;
+static GBitmap *s_weather_sheet;
+static GBitmap *s_weather[WEATHER_COUNT];
 static GBitmap *s_torch_sheet;
-static GBitmap *s_torch_frames[TORCH_N_FRAMES];
+static GBitmap *s_torch[4];
 
 static GColor   s_banner_orig[MAX_PALETTE];
 static int      s_banner_n;
@@ -64,8 +71,8 @@ static void tint(GBitmap *bmp, GColor color) {
   }
 }
 
-/* The banner art is one body colour, a few dark reds and a black line.
- * Map them by brightness onto the theme's three banner roles. */
+/* The banner art is one body colour and a few darker reds. Map them by
+ * brightness onto the theme's banner roles. */
 static void recolor_banner(void) {
   if (!s_banner || s_banner_n == 0) return;
   GColor *pal = gbitmap_get_palette(s_banner);
@@ -84,31 +91,47 @@ static void recolor_banner(void) {
   }
 }
 
+static GBitmap *load(uint32_t id, const char *what) {
+  GBitmap *b = gbitmap_create_with_resource(id);
+  if (!b) APP_LOG(APP_LOG_LEVEL_WARNING, "widgets: %s failed to load", what);
+  return b;
+}
+
+static void load_strip(uint32_t id, GBitmap **sheet, GBitmap **frames,
+                       int n, int w, int h) {
+  *sheet = load(id, "icon sheet");
+  for (int i = 0; i < n; i++) {
+    frames[i] = *sheet ? gbitmap_create_as_sub_bitmap(*sheet, GRect(i * w, 0, w, h))
+                       : NULL;
+  }
+}
+
+static void free_strip(GBitmap **sheet, GBitmap **frames, int n) {
+  /* Sub-bitmaps share data with their parent — destroy them first. */
+  for (int i = 0; i < n; i++) {
+    if (frames[i]) { gbitmap_destroy(frames[i]); frames[i] = NULL; }
+  }
+  if (*sheet) { gbitmap_destroy(*sheet); *sheet = NULL; }
+}
+
 /* --- Lifecycle ---------------------------------------------------------- */
 
 void widgets_init(void) {
-  s_banner = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_TOP_BANNER);
+#if !defined(PBL_ROUND)
+  s_banner = load(RESOURCE_ID_IMAGE_TOP_BANNER, "banner");
   if (s_banner) {
     s_banner_n = palette_size(s_banner);
     GColor *pal = gbitmap_get_palette(s_banner);
     if (!pal) s_banner_n = 0;
     for (int i = 0; i < s_banner_n; i++) s_banner_orig[i] = pal[i];
-  } else {
-    APP_LOG(APP_LOG_LEVEL_WARNING, "widgets: banner failed to load");
   }
-
-  s_feather = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_FEATHER);
-  if (!s_feather) APP_LOG(APP_LOG_LEVEL_WARNING, "widgets: feather failed to load");
-
-  s_torch_sheet = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_TORCH_SHEET);
-  if (!s_torch_sheet) {
-    APP_LOG(APP_LOG_LEVEL_WARNING, "widgets: torch sheet failed to load");
-  } else {
-    for (int i = 0; i < TORCH_N_FRAMES; i++) {
-      s_torch_frames[i] = gbitmap_create_as_sub_bitmap(
-        s_torch_sheet, GRect(i * TORCH_FRAME_W, 0, TORCH_FRAME_W, TORCH_FRAME_H));
-    }
-  }
+  s_feather = load(RESOURCE_ID_IMAGE_FEATHER, "feather");
+#endif
+  s_heart = load(RESOURCE_ID_IMAGE_ICON_HEART, "heart");
+  load_strip(RESOURCE_ID_IMAGE_ICON_WEATHER, &s_weather_sheet, s_weather,
+             WEATHER_COUNT, WEATHER_W, WEATHER_H);
+  load_strip(RESOURCE_ID_IMAGE_ICON_TORCH, &s_torch_sheet, s_torch,
+             4, TORCH_W, TORCH_H);
 }
 
 void widgets_apply_theme(uint8_t familiar) {
@@ -117,140 +140,122 @@ void widgets_apply_theme(uint8_t familiar) {
     s_familiar = NULL;
   }
   if (familiar >= FAMILIAR_COUNT) familiar = FAMILIAR_RAVEN;
-  s_familiar = gbitmap_create_with_resource(s_familiar_res[familiar]);
-  if (!s_familiar) APP_LOG(APP_LOG_LEVEL_WARNING, "widgets: familiar failed to load");
+  s_familiar = load(s_familiar_res[familiar], "familiar");
   recolor_banner();
 }
 
 void widgets_deinit(void) {
-  /* Sub-bitmaps share data with their parent atlas — destroy them first. */
-  for (int i = 0; i < TORCH_N_FRAMES; i++) {
-    if (s_torch_frames[i]) {
-      gbitmap_destroy(s_torch_frames[i]);
-      s_torch_frames[i] = NULL;
-    }
-  }
-  if (s_torch_sheet) { gbitmap_destroy(s_torch_sheet); s_torch_sheet = NULL; }
-  if (s_familiar)    { gbitmap_destroy(s_familiar);    s_familiar    = NULL; }
-  if (s_feather)     { gbitmap_destroy(s_feather);     s_feather     = NULL; }
-  if (s_banner)      { gbitmap_destroy(s_banner);      s_banner      = NULL; }
+  free_strip(&s_torch_sheet, s_torch, 4);
+  free_strip(&s_weather_sheet, s_weather, WEATHER_COUNT);
+  if (s_heart)    { gbitmap_destroy(s_heart);    s_heart    = NULL; }
+  if (s_familiar) { gbitmap_destroy(s_familiar); s_familiar = NULL; }
+  if (s_feather)  { gbitmap_destroy(s_feather);  s_feather  = NULL; }
+  if (s_banner)   { gbitmap_destroy(s_banner);   s_banner   = NULL; }
 }
 
-/* --- Text helper -------------------------------------------------------- */
+/* --- Drawing helpers ---------------------------------------------------- */
 
-/* Text with a one-pixel halo, for numbers drawn over busy art. */
-static void draw_text_halo(GContext *ctx, const char *txt, GFont font,
-                           GRect r, GColor fg, GColor halo) {
-  static const int8_t d[8][2] = {
-    { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 },
-    { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 },
-  };
-  graphics_context_set_text_color(ctx, halo);
-  for (int i = 0; i < 8; i++) {
-    graphics_draw_text(ctx, txt, font,
-      GRect(r.origin.x + d[i][0], r.origin.y + d[i][1], r.size.w, r.size.h),
-      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
-  }
-  graphics_context_set_text_color(ctx, fg);
-  graphics_draw_text(ctx, txt, font, r, GTextOverflowModeFill,
-                     GTextAlignmentCenter, NULL);
+static void draw_bitmap_at(GContext *ctx, GBitmap *bmp, GPoint top_left) {
+  if (!bmp) return;
+  GSize sz = gbitmap_get_bounds(bmp).size;
+  graphics_context_set_compositing_mode(ctx, GCompOpSet);
+  graphics_draw_bitmap_in_rect(ctx, bmp,
+    GRect(top_left.x, top_left.y, sz.w, sz.h));
+}
+
+static GSize bitmap_size(GBitmap *bmp) {
+  return bmp ? gbitmap_get_bounds(bmp).size : GSize(0, 0);
 }
 
 /* --- Ribbon ------------------------------------------------------------- */
 
+void widgets_draw_familiar(GContext *ctx, GPoint c, bool bt, bool on_panel) {
+  if (!s_familiar) return;
+  /* Solid while the phone is connected, a faint ghost when it is not. */
+  tint(s_familiar, !bt     ? theme_color(THEME_INK_FAINT)
+                 : on_panel ? theme_color(THEME_INK)
+                            : theme_color(THEME_BANNER_INK));
+  GSize sz = bitmap_size(s_familiar);
+  draw_bitmap_at(ctx, s_familiar, GPoint(c.x - sz.w / 2, c.y - sz.h / 2));
+}
+
 void widgets_draw_ribbon(GContext *ctx, GRect b, int16_t doy,
                          const char *date, bool bt) {
-  if (s_banner) {
-    graphics_context_set_compositing_mode(ctx, GCompOpSet);
-    graphics_draw_bitmap_in_rect(ctx, s_banner, b);
-  }
-
-  /* Familiar on the left: present in the banner ink while the phone is
-   * connected, a faint ghost when it is not. */
-  if (s_familiar) {
-    tint(s_familiar, bt ? theme_color(THEME_BANNER_INK)
-                        : theme_color(THEME_INK_FAINT));
-    GSize sz = gbitmap_get_bounds(s_familiar).size;
-    graphics_context_set_compositing_mode(ctx, GCompOpSet);
-    graphics_draw_bitmap_in_rect(ctx, s_familiar,
-      GRect(b.origin.x + 27 - sz.w / 2, b.origin.y + 15 - sz.h / 2, sz.w, sz.h));
-  }
-
-  if (s_feather) {
-    graphics_context_set_compositing_mode(ctx, GCompOpSet);
-    graphics_draw_bitmap_in_rect(ctx, s_feather,
-      GRect(b.origin.x + b.size.w - 40, b.origin.y + 8, 20, 20));
-  }
-
-  /* "Day 147 · 27 May", centred between familiar and feather. */
   char buf[28];
   snprintf(buf, sizeof(buf), "Day %d \xC2\xB7 %s", doy, date);
+  GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+
+#if defined(PBL_ROUND)
+  /* No banner art on round: a pill that fits the top of the circle. */
+  (void)bt;
+  graphics_context_set_fill_color(ctx, theme_color(THEME_BG_PANEL));
+  graphics_fill_rect(ctx, b, b.size.h / 2, GCornersAll);
+  graphics_context_set_text_color(ctx, theme_color(THEME_INK));
+  graphics_draw_text(ctx, buf, font,
+    GRect(b.origin.x, b.origin.y + b.size.h / 2 - 12, b.size.w, 22),
+    GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+#else
+  if (s_banner) draw_bitmap_at(ctx, s_banner, b.origin);
+  widgets_draw_familiar(ctx, GPoint(b.origin.x + 27, b.origin.y + 15), bt, false);
+  if (s_feather) {
+    draw_bitmap_at(ctx, s_feather, GPoint(b.origin.x + b.size.w - 40, b.origin.y + 8));
+  }
   graphics_context_set_text_color(ctx, theme_color(THEME_BANNER_INK));
-  graphics_draw_text(ctx, buf, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+  graphics_draw_text(ctx, buf, font,
     GRect(b.origin.x + 38, b.origin.y + 3, b.size.w - 76, 22),
     GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+#endif
 }
 
-/* --- Heart with BPM inside ---------------------------------------------- */
+/* --- Chips -------------------------------------------------------------- */
 
-void widgets_draw_heart(GContext *ctx, GPoint c, int16_t hr) {
-  graphics_context_set_antialiased(ctx, true);
-  graphics_context_set_fill_color(ctx, theme_color(THEME_HEART));
-  graphics_fill_circle(ctx, GPoint(c.x - 7, c.y - 4), 9);
-  graphics_fill_circle(ctx, GPoint(c.x + 7, c.y - 4), 9);
-  GPoint tri[3] = {
-    { c.x - 16, c.y - 1 },
-    { c.x + 16, c.y - 1 },
-    { c.x,      c.y + 16 },
-  };
-  GPath path = { .num_points = 3, .points = tri };
-  gpath_draw_filled(ctx, &path);
+/* GOTHIC_24_BOLD: digits occupy roughly rows 7..23 of a 24 px line. */
+#define NUM_FONT     FONT_KEY_GOTHIC_24_BOLD
+#define NUM_TOP      7
+#define NUM_HEIGHT   16
+#define CHIP_GAP     3
 
-  /* hr == 0 means no reading yet: show an em dash, never "0". */
-  char buf[6];
-  const char *txt = "\xE2\x80\x94";
-  if (hr > 0) {
-    snprintf(buf, sizeof(buf), "%d", hr);
-    txt = buf;
+static GBitmap *chip_icon(ChipKind kind, uint8_t variant) {
+  switch (kind) {
+    case CHIP_HEART:   return s_heart;
+    case CHIP_WEATHER: return s_weather[variant < WEATHER_COUNT ? variant : WEATHER_CLOUDY];
+    case CHIP_TORCH:   return s_torch[variant < 4 ? variant : 0];
+    default:           return NULL;
   }
-  GFont font = fonts_get_system_font(hr >= 100 ? FONT_KEY_GOTHIC_14_BOLD
-                                               : FONT_KEY_GOTHIC_18_BOLD);
-  int16_t dy = hr >= 100 ? -9 : -12;
-  graphics_context_set_text_color(ctx, theme_color(THEME_HEART_INK));
-  graphics_draw_text(ctx, txt, font, GRect(c.x - 16, c.y + dy, 32, 20),
-                     GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 }
 
-/* --- Torch -------------------------------------------------------------- */
-
-typedef enum {
-  TORCH_FULL   = 0,
-  TORCH_HALF   = 1,
-  TORCH_EMBERS = 2,
-  TORCH_DARK   = 3,
-} TorchState;
-
-static TorchState torch_state_for(uint8_t pct) {
-  if (pct >= 40) return TORCH_FULL;
-  if (pct >= 20) return TORCH_HALF;
-  if (pct >=  5) return TORCH_EMBERS;
-  return TORCH_DARK;
+uint8_t widgets_torch_state(uint8_t pct) {
+  if (pct >= 40) return 0;
+  if (pct >= 20) return 1;
+  if (pct >=  5) return 2;
+  return 3;
 }
 
-void widgets_draw_torch(GContext *ctx, GPoint at, uint8_t pct) {
-  TorchState state = torch_state_for(pct);
-  if (s_torch_frames[state]) {
-    graphics_context_set_compositing_mode(ctx, GCompOpSet);
-    graphics_draw_bitmap_in_rect(ctx, s_torch_frames[state],
-      GRect(at.x - TORCH_FRAME_W / 2, at.y - TORCH_FRAME_H / 2,
-            TORCH_FRAME_W, TORCH_FRAME_H));
+void widgets_draw_chip(GContext *ctx, ChipKind kind, uint8_t variant,
+                       GPoint c, const char *text, bool stacked) {
+  GBitmap *icon = chip_icon(kind, variant);
+  GSize isz = bitmap_size(icon);
+  GFont font = fonts_get_system_font(NUM_FONT);
+  GSize tsz = graphics_text_layout_get_content_size(text, font,
+    GRect(0, 0, 80, 30), GTextOverflowModeFill, GTextAlignmentLeft);
+
+  graphics_context_set_text_color(ctx, theme_color(THEME_INK));
+  if (stacked) {
+    /* Icon above the number, both centred on c.x; the pair is centred
+     * on c.y. */
+    int16_t h = isz.h + CHIP_GAP + NUM_HEIGHT;
+    int16_t top = c.y - h / 2;
+    draw_bitmap_at(ctx, icon, GPoint(c.x - isz.w / 2, top));
+    graphics_draw_text(ctx, text, font,
+      GRect(c.x - 30, top + isz.h + CHIP_GAP - NUM_TOP, 60, 30),
+      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  } else {
+    /* Icon left of the number; the pair is centred on c. */
+    int16_t w = isz.w + CHIP_GAP + tsz.w;
+    int16_t left = c.x - w / 2;
+    draw_bitmap_at(ctx, icon, GPoint(left, c.y - isz.h / 2));
+    graphics_draw_text(ctx, text, font,
+      GRect(left + isz.w + CHIP_GAP, c.y - NUM_HEIGHT / 2 - NUM_TOP, tsz.w + 4, 30),
+      GTextOverflowModeFill, GTextAlignmentLeft, NULL);
   }
-
-  /* Battery number over the handle, haloed so it reads on the wood and
-   * on the flame alike. */
-  char buf[6];
-  snprintf(buf, sizeof(buf), "%d", pct);
-  draw_text_halo(ctx, buf, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                 GRect(at.x - 20, at.y - 2, 40, 22),
-                 GColorWhite, GColorBlack);
 }

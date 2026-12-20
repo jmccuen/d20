@@ -23,7 +23,8 @@
     "sdkVersion": "3",
     "enableMultiJS": true,
     "targetPlatforms": [
-      "emery"
+      "emery",
+      "gabbro"
     ],
     "watchapp": {
       "watchface": true
@@ -35,7 +36,9 @@
       "DISTANCE_UNIT",
       "FAMILIAR",
       "STEP_GOAL",
-      "WEATHER_TEMP"
+      "HOUR_MODE",
+      "WEATHER_TEMP",
+      "WEATHER_CODE"
     ],
     "capabilities": [
       "health",
@@ -45,58 +48,64 @@
       "media": [
         {
           "type": "bitmap",
-          "name": "IMAGE_PARCHMENT_BG",
-          "file": "parchment/parchment.png"
-        },
-        {
-          "type": "bitmap",
           "name": "IMAGE_TOP_BANNER",
-          "file": "parchment/top_banner.png"
+          "file": "parchment/top_banner.png",
+          "targetPlatforms": [
+            "emery"
+          ]
         },
         {
           "type": "bitmap",
           "name": "IMAGE_FEATHER",
-          "file": "parchment/feather_icon.png"
+          "file": "parchment/feather_icon.png",
+          "targetPlatforms": [
+            "emery"
+          ]
         },
         {
           "type": "bitmap",
-          "name": "IMAGE_MAGE_IDLE_1",
-          "file": "mage/idle_1.png"
+          "name": "IMAGE_ICON_HEART",
+          "file": "icons/heart.png"
         },
         {
           "type": "bitmap",
-          "name": "IMAGE_MAGE_IDLE_2",
-          "file": "mage/idle_2.png"
+          "name": "IMAGE_ICON_WEATHER",
+          "file": "icons/weather.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_ICON_TORCH",
+          "file": "icons/torch.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_ICON_FLAG",
+          "file": "icons/flag.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_MAGE_IDLE",
+          "file": "scene/mage_idle_1.png"
         },
         {
           "type": "bitmap",
           "name": "IMAGE_MAGE_WALK_1",
-          "file": "mage/walk_1.png"
+          "file": "scene/mage_walk_1.png"
         },
         {
           "type": "bitmap",
           "name": "IMAGE_MAGE_WALK_2",
-          "file": "mage/walk_2.png"
+          "file": "scene/mage_walk_2.png"
         },
         {
           "type": "bitmap",
           "name": "IMAGE_MAGE_WALK_3",
-          "file": "mage/walk_3.png"
-        },
-        {
-          "type": "bitmap",
-          "name": "IMAGE_TORCH_SHEET",
-          "file": "torch/torch_lg.png"
+          "file": "scene/mage_walk_3.png"
         },
         {
           "type": "bitmap",
           "name": "IMAGE_CAMP",
-          "file": "camp/camp.png"
-        },
-        {
-          "type": "bitmap",
-          "name": "IMAGE_CLOUD",
-          "file": "weather/cloud.png"
+          "file": "scene/camp.png"
         },
         {
           "type": "bitmap",

@@ -3,6 +3,8 @@
  * the animation modules share.
  *
  *   DIE_HOUR        -> regular dodecahedron (D12), 20 vertices, 12 faces
+ *   DIE_HOUR24      -> regular icosahedron (D20), 12 vertices, 20 faces;
+ *                      faces relabelled so 20 faces can show 0..23
  *   DIE_TENS/ONES   -> pentagonal trapezohedron (D10), 12 vertices, 10 faces
  *
  * Rotations are DieMat (Q14, model -> camera). Camera space is x right,
@@ -21,6 +23,16 @@ void dice3d_rest_pose(DieType type, int16_t value, DieMat *out);
 /* out = Rot(axis, angle) * base. `out` may alias `base`. */
 void dice3d_rotate(const int16_t axis[3], int32_t angle,
                    const DieMat *base, DieMat *out);
+
+/* out = a * b. `out` may alias either input. */
+void dice3d_compose(const DieMat *a, const DieMat *b, DieMat *out);
+
+/* out = transpose(a) — the inverse rotation. `out` may alias `a`. */
+void dice3d_transpose(const DieMat *a, DieMat *out);
+
+/* Re-orthonormalises a matrix that has picked up rounding drift from
+ * many successive rotations. */
+void dice3d_orthonormalize(DieMat *m);
 
 /* Finds the single rotation that carries `to` onto `from`:
  *   from == Rot(axis, angle) * to,  angle in [0, half a turn].

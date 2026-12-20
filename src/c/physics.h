@@ -1,18 +1,11 @@
 /*
  * physics.h — the tap throw: all three dice rolled across the tray.
  *
- * One animation drives a small fixed-timestep simulation:
- *
- *   - Each die is kicked off in a random direction. It slides, bounces
- *     off the tray walls and the other dice, and slows under damping.
- *   - While it travels it ROLLS: the spin axis is perpendicular to the
- *     direction of travel and the spin rate follows the speed, the way
- *     a die rolling on a table turns. A bounce changes the direction of
- *     travel, so it changes the tumble too.
- *   - Each die then has a settle window in which it eases back to its
- *     home spot while rolling over, about one fixed axis, onto the face
- *     it must show. The windows are staggered — ones, then tens, then
- *     the heavy hour die last.
+ * The throw is planned up front (see physics.c): candidate throws are
+ * simulated and the best one is replayed with its path bent to end at
+ * home and its rotation fixed to land on the right face. The dice
+ * really travel the tray, bounce off the walls and each other, and come
+ * to rest — no pull back at the end.
  *
  * Minute and hour changes use tumble.c; physics is only for the throw.
  */
@@ -22,9 +15,12 @@
 #include <pebble.h>
 #include "die.h"
 
+/* tray_bounds is the felt, in stage coordinates. round_tray: the felt
+ * is the circle inscribed in tray_bounds (Pebble Round). Homes are the
+ * dice's centres at the time of the call. */
 void physics_init(Layer *stage_layer,
                   Die *hour, Die *tens, Die *ones,
-                  GRect tray_bounds);
+                  GRect tray_bounds, bool round_tray);
 void physics_deinit(void);
 
 /* Kicks off the throw; the dice settle on the given values, back at the

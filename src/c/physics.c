@@ -1,32 +1,37 @@
 /*
  * physics.c — the tap throw.
  *
- * Fixed-timestep simulation (STEP_MS) advanced from the animation's
- * elapsed time, so the motion is the same whatever frame rate the
- * animation service happens to deliver.
+ * The throw is planned before a single frame is shown, then replayed.
  *
- * Two phases per die:
+ *   1. Choose. Simulate CANDIDATES random throws, positions only: dice
+ *      launched from home, sliding with damping and rolling friction,
+ *      bouncing off the tray walls and each other, until they stop. Keep
+ *      the throw whose dice all travel a good distance yet stop closest
+ *      to home. Integer maths and a private RNG make every run of a seed
+ *      reproduce exactly.
  *
- *   free   Position integrates velocity, with damping, wall bounces and
- *          die-die collisions. Orientation integrates a ROLL: each step
- *          the die turns about the axis perpendicular to its travel (in
- *          the tray plane) by distance / radius — what a die rolling
- *          across a table does — plus a little spin about the view axis
- *          that decays away. Orientation is built up step by step here,
- *          so a bounce visibly changes the tumble.
+ *   2. Bend the path home. Each die's leftover error (home - stop) is
+ *      blended in along its path in proportion to the distance travelled
+ *      so far: it is invisible while the die moves, zero at launch and
+ *      complete when the die stops — exactly at home. No end-of-throw
+ *      pull back.
  *
- *   settle From settle_start_ms the die is pulled home and turned onto
- *          its target face. At the first settle frame we capture where
- *          it is and solve for the single rotation that takes its
- *          current orientation to the target rest pose; the rest of the
- *          window eases that angle to zero and the position to home.
- *          Every settle frame is computed afresh from the target, so the
- *          die lands exactly on its face with no snap.
+ *   3. Roll. Orientation comes from the displayed motion: every step the
+ *      die turns about the axis perpendicular to its travel by
+ *      distance / radius, like a die rolling on a table, plus a twist
+ *      about the view axis that fades with speed. That accumulated
+ *      rotation D(t) is computed once in planning, so we know where the
+ *      die would end up, D_end * O_start. The rotation C that fixes it
+ *      (D_end * C * O_start = rest pose of the target value) is blended
+ *      in early, while the die is still moving fast:
  *
- * Settle windows are staggered — ones, then tens, then the hour die —
- * so the heavy die lands last.
+ *          O(t) = D(t) * Rot(c_axis, c_angle * s(t)) * O_start
  *
- * All math is integer. Positions are Q8 px (POS_SCALE).
+ *      with s going 0 -> 1 over the first part of the path. The die
+ *      starts in exactly its current pose, ends exactly on its face, and
+ *      when it stops moving it stops turning.
+ *
+ * All maths is integer. Positions are Q8 px.
  */
 
 #include "physics.h"
@@ -35,61 +40,95 @@
 
 #define MAX_BODIES   3
 #define STEP_MS      20
+#define STEPS        110           /* sim horizon, 2.2 s */
+#define TAIL_STEPS   3             /* hold after the last die stops */
 #define POS_SCALE    256
+#define CANDIDATES   32
 
-/* Total length of the throw, and each die's settle window. */
-#define DURATION_MS  1500
-#define SETTLE_MS    560
-static const int16_t s_settle_start_ms[MAX_BODIES] = {
-  880,   /* hour — lands last */
-  620,   /* tens */
-  500,   /* ones — lands first */
-};
+/* Per-step velocity kept, /256 (air drag, mild), and rolling friction:
+ * a constant deceleration in Q8 px/step^2, which is what makes a rolling
+ * die slow evenly and then stop rather than creep. */
+#define LIN_DAMP      254
+#define FRICTION       20
 
-/* Per-step damping, /256. */
-#define LIN_DAMP     240
-#define SPIN_DAMP    235
+/* Bounce: fraction of normal speed kept, /256. */
+#define WALL_BOUNCE   205
+#define DIE_BOUNCE    220
 
-/* Fraction of speed kept after hitting a wall, /256. */
-#define WALL_BOUNCE  200
+/* Launch speed, Q8 px per step. The hour die is heavier: slower. With
+ * wall and die losses a throw rolls for roughly 1-1.5 s. */
+#define SPEED_MIN     (6 * POS_SCALE)
+#define SPEED_MAX     (9 * POS_SCALE)
 
-/* Throw speed range, Q8 px per step. */
-#define SPEED_MIN    (5 * POS_SCALE)
-#define SPEED_MAX    (9 * POS_SCALE)
+/* Twist about the view axis at launch, trig units per step; it fades
+ * in proportion to speed. */
+#define TWIST_MAX     1800
 
-/* Initial twirl about the view axis, trig units per step. */
-#define SPIN_MAX     2200
+/* Rolling looks right at a little more than true distance / radius. */
+#define ROLL_GAIN_PCT 120
 
-/* Rolling looks right at slightly more than true distance / radius. */
-#define ROLL_GAIN_PCT 115
+/* Fraction of a die's path over which the face correction is blended
+ * in, percent. Early = hidden by fast motion. */
+#define FIX_SPAN_PCT   55
+
+/* Camera pull-back: in flight the dice are drawn and simulated at this
+ * size, percent, which gives them room to cross the tray. They shrink
+ * over the first FLIGHT_IN_PCT of their path and grow back over the
+ * last FLIGHT_OUT_PCT, so they arrive home at full size. */
+#define FLIGHT_SCALE_PCT 70
+#define FLIGHT_IN_PCT     8
+#define FLIGHT_OUT_PCT   35
+
+/* Planning penalises throws where a die travels less than this, px. */
+#define MIN_TRAVEL_HOUR   110
+#define MIN_TRAVEL_MINUTE 160
 
 typedef struct {
   Die     *die;
-  int16_t  home_x, home_y;
-  int32_t  px, py;        /* Q8 px */
-  int32_t  vx, vy;        /* Q8 px per step, screen axes (y down) */
-  int32_t  spin;          /* trig units per step about view axis */
+  int16_t  home_x, home_y;     /* captured at throw time */
+  int16_t  home_r, fly_r;      /* full and in-flight radius */
 
-  bool     settling;
-  int32_t  from_x, from_y;
-  DieMat   target_pose;
-  int16_t  axis[3];
-  int32_t  angle;
+  /* Simulation (raw, unbent). */
+  int32_t  px, py, vx, vy;     /* Q8 */
+  int32_t  twist, speed0;
+
+  /* Plan results. */
+  int32_t  end_x, end_y;       /* where the raw sim stops, Q8 */
+  int32_t  travel;             /* total raw path length, Q8 */
+
+  /* Playback. */
+  int32_t  walked;             /* raw path length so far, Q8 */
+  int32_t  shown_x, shown_y;   /* displayed position, Q8 */
+  DieMat   roll;               /* D(t) */
+  DieMat   start;              /* O_start */
+  int16_t  fix_axis[3];
+  int32_t  fix_angle;
 } Body;
 
 static Body       s_bodies[MAX_BODIES];
 static Layer     *s_stage_layer;
 static GRect      s_tray;
+static bool       s_round;
 static Animation *s_anim;
 static int32_t    s_steps_done;
+static int32_t    s_steps_total;   /* this throw's length, <= STEPS */
+static int32_t    s_last_move;     /* set by try_seed: last step anything moved */
+static uint32_t   s_rng;
+static uint32_t   s_seed;
 static bool       s_seeded;
 
 static const int16_t s_view_axis[3] = { 0, 0, 16384 };
+static const DieMat  s_identity = { { 16384, 0, 0, 0, 16384, 0, 0, 0, 16384 } };
 
 /* --- Helpers ------------------------------------------------------------ */
 
-static int32_t rand_in(int32_t lo, int32_t hi) {
-  return lo + (rand() % (hi - lo + 1));
+static int32_t rng(void) {
+  s_rng = s_rng * 1103515245u + 12345u;
+  return (int32_t)((s_rng >> 16) & 0x7FFF);
+}
+
+static int32_t rng_in(int32_t lo, int32_t hi) {
+  return lo + rng() % (hi - lo + 1);
 }
 
 static int32_t isqrt32(uint32_t n) {
@@ -103,41 +142,65 @@ static int32_t isqrt32(uint32_t n) {
   return (int32_t)x;
 }
 
-/* Ease-out cubic on 0..1024. */
-static int32_t ease_out(int32_t u) {
-  int32_t inv = 1024 - u;
-  return 1024 - (int32_t)((int64_t)inv * inv * inv / (1024 * 1024));
+static int32_t len_q8(int32_t dx, int32_t dy) {
+  uint64_t sq = (uint64_t)((int64_t)dx * dx) + (uint64_t)((int64_t)dy * dy);
+  int shift = 0;
+  while (sq > 0xFFFFFFFFull) {
+    sq >>= 2;
+    shift++;
+  }
+  return isqrt32((uint32_t)sq) << shift;
 }
 
-/* --- Free phase --------------------------------------------------------- */
+/* Smoothstep on 0..1024. */
+static int32_t smooth(int32_t u) {
+  if (u <= 0) return 0;
+  if (u >= 1024) return 1024;
+  return (int32_t)((int64_t)u * u * (3 * 1024 - 2 * u) / (1024 * 1024));
+}
 
-static void roll_body(Body *b) {
-  Die *d = b->die;
-  int32_t speed = isqrt32((uint32_t)(b->vx * b->vx + b->vy * b->vy));
+/* --- Simulation --------------------------------------------------------- */
 
-  if (speed > 0) {
-    /* Camera space has y up, so travel is (vx, -vy). The rolling axis
-     * is view_axis x travel = (vy, vx, 0), normalised to Q14. */
-    int16_t axis[3] = {
-      (int16_t)((int64_t)b->vy * 16384 / speed),
-      (int16_t)((int64_t)b->vx * 16384 / speed),
-      0,
-    };
-    /* angle = distance / radius radians -> trig units. */
-    int32_t angle = (int32_t)((int64_t)speed * TRIG_MAX_ANGLE * ROLL_GAIN_PCT
-                              / (POS_SCALE * 628LL * d->radius));
-    dice3d_rotate(axis, angle, &d->orient, &d->orient);
-  }
-  if (b->spin != 0) {
-    dice3d_rotate(s_view_axis, b->spin, &d->orient, &d->orient);
+static void sim_reset(uint32_t seed) {
+  s_rng = seed;
+  for (int i = 0; i < MAX_BODIES; i++) {
+    Body *b = &s_bodies[i];
+    b->px = b->home_x * POS_SCALE;
+    b->py = b->home_y * POS_SCALE;
+    int32_t dir   = rng_in(0, TRIG_MAX_ANGLE - 1);
+    int32_t speed = rng_in(SPEED_MIN, SPEED_MAX);
+    if (b->die->type != DIE_TENS && b->die->type != DIE_ONES) {
+      speed = speed * 3 / 4;
+    }
+    b->vx = (int32_t)((int64_t)cos_lookup(dir) * speed / TRIG_MAX_RATIO);
+    b->vy = (int32_t)((int64_t)sin_lookup(dir) * speed / TRIG_MAX_RATIO);
+    b->speed0 = speed;
+    b->twist = rng_in(-TWIST_MAX, TWIST_MAX);
   }
 }
 
-static void move_body(Body *b) {
-  b->px += b->vx;
-  b->py += b->vy;
-
-  int16_t r = b->die->radius;
+static void bounce_walls(Body *b) {
+  int32_t r = b->fly_r;
+  if (s_round) {
+    int32_t cx = (s_tray.origin.x + s_tray.size.w / 2) * POS_SCALE;
+    int32_t cy = (s_tray.origin.y + s_tray.size.h / 2) * POS_SCALE;
+    int32_t lim = (s_tray.size.w / 2 - r) * POS_SCALE;
+    int32_t dx = b->px - cx, dy = b->py - cy;
+    int32_t d = len_q8(dx, dy);
+    if (d > lim && d > 0) {
+      /* Back inside, then reflect the outward part of the velocity. */
+      b->px = cx + (int32_t)((int64_t)dx * lim / d);
+      b->py = cy + (int32_t)((int64_t)dy * lim / d);
+      int32_t nx = dx * 256 / d, ny = dy * 256 / d;     /* Q8 unit */
+      int32_t vn = (b->vx * nx + b->vy * ny) / 256;
+      if (vn > 0) {
+        int32_t k = vn + vn * WALL_BOUNCE / 256;
+        b->vx -= k * nx / 256;
+        b->vy -= k * ny / 256;
+      }
+    }
+    return;
+  }
   int32_t min_x = (s_tray.origin.x + r) * POS_SCALE;
   int32_t max_x = (s_tray.origin.x + s_tray.size.w - r) * POS_SCALE;
   int32_t min_y = (s_tray.origin.y + r) * POS_SCALE;
@@ -146,17 +209,13 @@ static void move_body(Body *b) {
   if (b->px > max_x) { b->px = max_x; b->vx = -b->vx * WALL_BOUNCE / 256; }
   if (b->py < min_y) { b->py = min_y; b->vy = -b->vy * WALL_BOUNCE / 256; }
   if (b->py > max_y) { b->py = max_y; b->vy = -b->vy * WALL_BOUNCE / 256; }
-
-  b->vx = b->vx * LIN_DAMP / 256;
-  b->vy = b->vy * LIN_DAMP / 256;
-  b->spin = b->spin * SPIN_DAMP / 256;
 }
 
 static void collide(Body *a, Body *b) {
   int32_t dx = (b->px - a->px) / POS_SCALE;
   int32_t dy = (b->py - a->py) / POS_SCALE;
   /* Dice are not spheres; let them overlap a little before they touch. */
-  int32_t r_sum = (a->die->radius + b->die->radius) * 85 / 100;
+  int32_t r_sum = (a->fly_r + b->fly_r) * 85 / 100;
   int32_t dist_sq = dx * dx + dy * dy;
   if (dist_sq >= r_sum * r_sum) return;
 
@@ -171,81 +230,240 @@ static void collide(Body *a, Body *b) {
 
   int32_t vn = ((b->vx - a->vx) * nx + (b->vy - a->vy) * ny) / 256;
   if (vn >= 0) return;
-  int32_t ix = vn * nx / 256, iy = vn * ny / 256;
+  int32_t k = (vn + vn * DIE_BOUNCE / 256) / 2;   /* equal masses */
+  int32_t ix = k * nx / 256, iy = k * ny / 256;
   a->vx += ix;  a->vy += iy;
   b->vx -= ix;  b->vy -= iy;
-
-  /* A knock adds a little twirl. */
-  a->spin += (rand() & 1) ? 600 : -600;
-  b->spin += (rand() & 1) ? 600 : -600;
 }
 
-static void step_once(void) {
-  for (int i = 0; i < MAX_BODIES; i++) {
-    if (!s_bodies[i].settling) move_body(&s_bodies[i]);
+/* Keeps a displayed (bent) position inside the tray. Home is inside, so
+ * this never moves the final frame. */
+static void clamp_to_tray(const Body *b, int32_t *x, int32_t *y) {
+  int32_t r = b->fly_r;
+  if (s_round) {
+    int32_t cx = (s_tray.origin.x + s_tray.size.w / 2) * POS_SCALE;
+    int32_t cy = (s_tray.origin.y + s_tray.size.h / 2) * POS_SCALE;
+    int32_t lim = (s_tray.size.w / 2 - r) * POS_SCALE;
+    int32_t dx = *x - cx, dy = *y - cy;
+    int32_t d = len_q8(dx, dy);
+    if (d > lim && d > 0) {
+      *x = cx + (int32_t)((int64_t)dx * lim / d);
+      *y = cy + (int32_t)((int64_t)dy * lim / d);
+    }
+    return;
   }
+  int32_t lo_x = (s_tray.origin.x + r) * POS_SCALE;
+  int32_t hi_x = (s_tray.origin.x + s_tray.size.w - r) * POS_SCALE;
+  int32_t lo_y = (s_tray.origin.y + r) * POS_SCALE;
+  int32_t hi_y = (s_tray.origin.y + s_tray.size.h - r) * POS_SCALE;
+  if (*x < lo_x) *x = lo_x;
+  if (*x > hi_x) *x = hi_x;
+  if (*y < lo_y) *y = lo_y;
+  if (*y > hi_y) *y = hi_y;
+}
+
+/* One raw step. Returns nothing; positions/velocities update in place. */
+static void sim_step(void) {
   for (int i = 0; i < MAX_BODIES; i++) {
-    for (int j = i + 1; j < MAX_BODIES; j++) {
-      if (!s_bodies[i].settling && !s_bodies[j].settling) {
-        collide(&s_bodies[i], &s_bodies[j]);
-      }
+    Body *b = &s_bodies[i];
+    b->px += b->vx;
+    b->py += b->vy;
+    bounce_walls(b);
+
+    b->vx = b->vx * LIN_DAMP / 256;
+    b->vy = b->vy * LIN_DAMP / 256;
+    int32_t sp = len_q8(b->vx, b->vy);
+    if (sp <= FRICTION) {
+      b->vx = 0;
+      b->vy = 0;
+    } else {
+      b->vx -= b->vx * FRICTION / sp;
+      b->vy -= b->vy * FRICTION / sp;
     }
   }
   for (int i = 0; i < MAX_BODIES; i++) {
-    if (!s_bodies[i].settling) roll_body(&s_bodies[i]);
+    for (int j = i + 1; j < MAX_BODIES; j++) {
+      collide(&s_bodies[i], &s_bodies[j]);
+    }
+  }
+  /* A collision can push a die into a wall; put it back. */
+  for (int i = 0; i < MAX_BODIES; i++) bounce_walls(&s_bodies[i]);
+}
+
+/* --- Planning ----------------------------------------------------------- */
+
+/* Positions-only run of `seed`; fills end_x/end_y/travel for every die.
+ * Returns a score, lower is better; throws where a die barely moves are
+ * heavily penalised (but still scored, so there is always a best). */
+static int32_t try_seed(uint32_t seed) {
+  sim_reset(seed);
+  int32_t lx[MAX_BODIES], ly[MAX_BODIES];
+  for (int i = 0; i < MAX_BODIES; i++) {
+    s_bodies[i].travel = 0;
+    lx[i] = s_bodies[i].px;
+    ly[i] = s_bodies[i].py;
+  }
+  s_last_move = 0;
+  for (int k = 0; k < STEPS; k++) {
+    sim_step();
+    for (int i = 0; i < MAX_BODIES; i++) {
+      Body *b = &s_bodies[i];
+      int32_t d = len_q8(b->px - lx[i], b->py - ly[i]);
+      if (d > 0) s_last_move = k + 1;
+      b->travel += d;
+      lx[i] = b->px;
+      ly[i] = b->py;
+    }
+  }
+  int32_t score = 0;
+  for (int i = 0; i < MAX_BODIES; i++) {
+    Body *b = &s_bodies[i];
+    b->end_x = b->px;
+    b->end_y = b->py;
+    int32_t min_travel = (b->die->type == DIE_TENS || b->die->type == DIE_ONES)
+                       ? MIN_TRAVEL_MINUTE : MIN_TRAVEL_HOUR;
+    int32_t short_by = min_travel - b->travel / POS_SCALE;
+    if (short_by > 0) score += 4096 + short_by * 64;
+    /* Distance from home, weighted by how short the path is: the same
+     * error is easier to hide along a long path. */
+    int32_t err = len_q8(b->home_x * POS_SCALE - b->end_x,
+                         b->home_y * POS_SCALE - b->end_y);
+    score += (int32_t)((int64_t)err * 1024 / (b->travel / POS_SCALE + 1));
+  }
+  return score;
+}
+
+/* Advances the raw sim one step and the bent, rolled playback with it. */
+static void play_step(void) {
+  int32_t old_x[MAX_BODIES], old_y[MAX_BODIES];
+  for (int i = 0; i < MAX_BODIES; i++) {
+    old_x[i] = s_bodies[i].px;
+    old_y[i] = s_bodies[i].py;
+  }
+  sim_step();
+  for (int i = 0; i < MAX_BODIES; i++) {
+    Body *b = &s_bodies[i];
+    b->walked += len_q8(b->px - old_x[i], b->py - old_y[i]);
+    int32_t frac = (b->travel > 0)
+                 ? (int32_t)((int64_t)b->walked * 1024 / b->travel) : 1024;
+    if (frac > 1024) frac = 1024;
+    int32_t nx = b->px + (int32_t)((int64_t)(b->home_x * POS_SCALE - b->end_x) * frac / 1024);
+    int32_t ny = b->py + (int32_t)((int64_t)(b->home_y * POS_SCALE - b->end_y) * frac / 1024);
+    clamp_to_tray(b, &nx, &ny);
+    int32_t dx = nx - b->shown_x, dy = ny - b->shown_y;
+    b->shown_x = nx;
+    b->shown_y = ny;
+
+    /* Roll with the displayed motion. Camera space has y up, so travel
+     * is (dx, -dy) and the rolling axis is (dy, dx, 0). */
+    int32_t d = len_q8(dx, dy);
+    if (d > 0) {
+      int16_t axis[3] = {
+        (int16_t)((int64_t)dy * 16384 / d),
+        (int16_t)((int64_t)dx * 16384 / d),
+        0,
+      };
+      int32_t angle = (int32_t)((int64_t)d * TRIG_MAX_ANGLE * ROLL_GAIN_PCT
+                                / (POS_SCALE * 628LL * b->fly_r));
+      dice3d_rotate(axis, angle, &b->roll, &b->roll);
+
+      int32_t tw = (int32_t)((int64_t)b->twist * len_q8(b->vx, b->vy)
+                             / (b->speed0 > 0 ? b->speed0 : 1));
+      if (tw != 0) dice3d_rotate(s_view_axis, tw, &b->roll, &b->roll);
+      dice3d_orthonormalize(&b->roll);
+    }
   }
 }
 
-/* --- Settle phase ------------------------------------------------------- */
-
-static void begin_settle(Body *b) {
-  b->settling = true;
-  b->from_x = b->px;
-  b->from_y = b->py;
-  dice3d_rest_pose(b->die->type, b->die->value, &b->target_pose);
-  dice3d_delta(&b->die->orient, &b->target_pose, b->axis, &b->angle);
+static void play_reset(void) {
+  sim_reset(s_seed);
+  for (int i = 0; i < MAX_BODIES; i++) {
+    Body *b = &s_bodies[i];
+    b->walked = 0;
+    b->shown_x = b->px;
+    b->shown_y = b->py;
+    b->roll = s_identity;
+  }
 }
 
-static void apply_settle(Body *b, int32_t t_ms, int32_t start_ms) {
-  int32_t u = (t_ms - start_ms) * 1024 / SETTLE_MS;
-  if (u > 1024) u = 1024;
-  int32_t e = ease_out(u);
+/* Orientation for the current playback state. */
+static void pose_now(Body *b, DieMat *out) {
+  int32_t u = (b->travel > 0)
+            ? (int32_t)((int64_t)b->walked * 1024 * 100 / ((int64_t)b->travel * FIX_SPAN_PCT))
+            : 1024;
+  DieMat fixed;
+  dice3d_rotate(b->fix_axis, (int32_t)((int64_t)b->fix_angle * smooth(u) / 1024),
+                &b->start, &fixed);
+  dice3d_compose(&b->roll, &fixed, out);
+}
 
-  int32_t hx = b->home_x * POS_SCALE, hy = b->home_y * POS_SCALE;
-  b->px = b->from_x + (hx - b->from_x) * e / 1024;
-  b->py = b->from_y + (hy - b->from_y) * e / 1024;
+static void plan(void) {
+  /* 1. Choose a throw. */
+  int32_t best = INT32_MAX;
+  uint32_t best_seed = 0;
+  for (int c = 0; c < CANDIDATES; c++) {
+    uint32_t seed = (uint32_t)rand() * 2654435761u + (uint32_t)c;
+    int32_t score = try_seed(seed);
+    if (score < best) {
+      best = score;
+      best_seed = seed;
+    }
+  }
+  s_seed = best_seed;
+  try_seed(s_seed);   /* leaves end_x / end_y / travel for this seed */
+  s_steps_total = s_last_move + TAIL_STEPS;
+  if (s_steps_total > STEPS) s_steps_total = STEPS;
 
-  int32_t angle = (int32_t)((int64_t)b->angle * (1024 - e) / 1024);
-  dice3d_rotate(b->axis, angle, &b->target_pose, &b->die->orient);
+  /* 2 + 3. Dry-run the playback to learn D_end, then solve for the
+   * correction that lands each die on its face. */
+  play_reset();
+  for (int k = 0; k < s_steps_total; k++) play_step();
+  for (int i = 0; i < MAX_BODIES; i++) {
+    Body *b = &s_bodies[i];
+    DieMat target, roll_t, need;
+    dice3d_rest_pose(b->die->type, b->die->value, &target);
+    /* C = D_end^T * target * O_start^T */
+    dice3d_transpose(&b->roll, &roll_t);
+    dice3d_compose(&roll_t, &target, &need);
+    DieMat start_t;
+    dice3d_transpose(&b->start, &start_t);
+    dice3d_compose(&need, &start_t, &need);
+    dice3d_delta(&need, &s_identity, b->fix_axis, &b->fix_angle);
+  }
+  play_reset();
 }
 
 /* --- Animation hooks ---------------------------------------------------- */
 
-static void anim_update(Animation *anim, AnimationProgress p) {
-  (void)anim;
-  int32_t t_ms = (int32_t)((int64_t)p * DURATION_MS / ANIMATION_NORMALIZED_MAX);
+/* 0..1024: how far into flight size the die is. */
+static int32_t flight_amount(const Body *b) {
+  if (b->travel <= 0) return 0;
+  int32_t f = (int32_t)((int64_t)b->walked * 1024 / b->travel);   /* 0..1024 */
+  int32_t in  = smooth(f * 100 / FLIGHT_IN_PCT);
+  int32_t out = smooth((1024 - f) * 100 / FLIGHT_OUT_PCT);
+  return in < out ? in : out;
+}
 
-  /* Advance the free simulation up to now, stopping each die's free
-   * phase at its settle start. */
-  int32_t target_steps = t_ms / STEP_MS;
-  while (s_steps_done < target_steps) {
-    int32_t step_t = (s_steps_done + 1) * STEP_MS;
-    for (int i = 0; i < MAX_BODIES; i++) {
-      if (!s_bodies[i].settling && step_t > s_settle_start_ms[i]) {
-        begin_settle(&s_bodies[i]);
-      }
-    }
-    step_once();
-    s_steps_done++;
-  }
-
+static void apply_frame(void) {
   for (int i = 0; i < MAX_BODIES; i++) {
     Body *b = &s_bodies[i];
-    if (b->settling) apply_settle(b, t_ms, s_settle_start_ms[i]);
-    b->die->center.x = (int16_t)((b->px + POS_SCALE / 2) / POS_SCALE);
-    b->die->center.y = (int16_t)((b->py + POS_SCALE / 2) / POS_SCALE);
+    b->die->radius = (int16_t)(b->home_r
+                   - ((b->home_r - b->fly_r) * flight_amount(b) + 512) / 1024);
+    b->die->center.x = (int16_t)((b->shown_x + POS_SCALE / 2) / POS_SCALE);
+    b->die->center.y = (int16_t)((b->shown_y + POS_SCALE / 2) / POS_SCALE);
+    pose_now(b, &b->die->orient);
   }
+}
 
+static void anim_update(Animation *anim, AnimationProgress p) {
+  (void)anim;
+  int32_t target = (int32_t)((int64_t)p * s_steps_total / ANIMATION_NORMALIZED_MAX);
+  if (target > s_steps_total) target = s_steps_total;
+  while (s_steps_done < target) {
+    play_step();
+    s_steps_done++;
+  }
+  apply_frame();
   layer_mark_dirty(s_stage_layer);
 }
 
@@ -254,6 +472,7 @@ static void anim_teardown(Animation *anim) {
   for (int i = 0; i < MAX_BODIES; i++) {
     Body *b = &s_bodies[i];
     b->die->center = GPoint(b->home_x, b->home_y);
+    b->die->radius = b->home_r;
     die_set_value(b->die, b->die->value);
   }
   s_anim = NULL;
@@ -269,16 +488,13 @@ static const AnimationImplementation s_impl = {
 /* --- Public API --------------------------------------------------------- */
 
 void physics_init(Layer *stage_layer, Die *hour, Die *tens, Die *ones,
-                  GRect tray_bounds) {
+                  GRect tray_bounds, bool round_tray) {
   s_stage_layer = stage_layer;
   s_tray        = tray_bounds;
+  s_round       = round_tray;
   Die *dice[MAX_BODIES] = { hour, tens, ones };
   for (int i = 0; i < MAX_BODIES; i++) {
-    s_bodies[i] = (Body){
-      .die    = dice[i],
-      .home_x = dice[i]->center.x,
-      .home_y = dice[i]->center.y,
-    };
+    s_bodies[i] = (Body){ .die = dice[i] };
   }
   if (!s_seeded) {
     srand((unsigned)time(NULL));
@@ -300,35 +516,31 @@ void physics_throw(int16_t hour_value, int16_t tens_value, int16_t ones_value) {
   int16_t values[MAX_BODIES] = { hour_value, tens_value, ones_value };
   for (int i = 0; i < MAX_BODIES; i++) {
     Body *b = &s_bodies[i];
+    /* Home is wherever the die rests now: face.c may have re-created
+     * the hour die (12h <-> 24h) since init. */
+    b->home_x = b->die->center.x;
+    b->home_y = b->die->center.y;
+    b->home_r = b->die->radius;
+    b->fly_r  = (int16_t)(b->home_r * FLIGHT_SCALE_PCT / 100);
+    b->start = b->die->orient;
     b->die->value  = values[i];
     b->die->moving = true;
-    b->die->center = GPoint(b->home_x, b->home_y);
-    b->px = b->home_x * POS_SCALE;
-    b->py = b->home_y * POS_SCALE;
-
-    /* Random direction from a random angle; the hour die is heavier
-     * and gets thrown a little slower. */
-    int32_t dir   = rand() % TRIG_MAX_ANGLE;
-    int32_t speed = rand_in(SPEED_MIN, SPEED_MAX);
-    if (b->die->type == DIE_HOUR) speed = speed * 3 / 4;
-    b->vx = (int32_t)((int64_t)cos_lookup(dir) * speed / TRIG_MAX_RATIO);
-    b->vy = (int32_t)((int64_t)sin_lookup(dir) * speed / TRIG_MAX_RATIO);
-    b->spin = rand_in(-SPIN_MAX, SPIN_MAX);
-    b->settling = false;
   }
+  plan();
   s_steps_done = 0;
 
   Animation *anim = animation_create();
   if (!anim) {
     APP_LOG(APP_LOG_LEVEL_ERROR, "physics_throw: animation_create failed");
     for (int i = 0; i < MAX_BODIES; i++) {
+      s_bodies[i].die->center = GPoint(s_bodies[i].home_x, s_bodies[i].home_y);
       die_set_value(s_bodies[i].die, values[i]);
     }
     layer_mark_dirty(s_stage_layer);
     return;
   }
   animation_set_implementation(anim, &s_impl);
-  animation_set_duration(anim, DURATION_MS);
+  animation_set_duration(anim, s_steps_total * STEP_MS);
   animation_set_curve(anim, AnimationCurveLinear);
   s_anim = anim;
   animation_schedule(anim);

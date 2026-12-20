@@ -1,16 +1,18 @@
 /*
- * face.c — owns FaceState and the layer tree.
+ * face.c — owns FaceState, the layout and the layer tree.
  *
- * The face_on_* functions update FaceState, then either mark the
- * affected layers dirty or hand off to an animation. Layer update_procs
- * read from s_state and the static Die instances and dispatch to the
- * module draw functions. All colours come from theme.c.
+ * The face_on_* functions update FaceState, then either mark layers
+ * dirty or hand off to an animation. Layer update_procs read s_state
+ * and the static Die instances and dispatch to the module draw
+ * functions. All colours come from theme.c; all positions come from the
+ * Layout built in layout_build() — one for rectangular screens (emery),
+ * one for round (gabbro).
  *
  * Animations:
- *   - Hour tick   -> TUMBLE_QUICK on the hour die (rolls over, one extra turn)
- *   - Minute tick -> TUMBLE_SHAKE on whichever minute die changed
- *   - Tap         -> physics_throw: all three dice rolled across the tray
- *   - journey.c owns its own slide animations for step/sleep updates.
+ *   - Hour change   -> TUMBLE_QUICK on the hour die
+ *   - Minute change -> TUMBLE_SHAKE on whichever minute die changed
+ *   - Tap           -> physics_throw: all three dice thrown across the tray
+ *   - journey.c owns its own walk animation for step/sleep updates.
  */
 
 #include "face.h"
@@ -25,8 +27,6 @@
 /* --- State -------------------------------------------------------------- */
 
 typedef struct {
-  int8_t   hour;          /* 1..12 */
-  int8_t   minute;        /* 0..59 */
   int16_t  day_of_year;
   char     date_str[16];  /* e.g. "26 May" */
 
@@ -40,19 +40,117 @@ typedef struct {
 
   bool     have_weather;
   int16_t  weather_temp_c;
+  uint8_t  weather_icon;  /* WeatherIcon */
 } FaceState;
 
 static FaceState s_state;
 
-/* Layout, 228 px total. Sections butt up without overlap. */
-#define RIBBON_H   28
-#define STAGE_Y    28
-#define STAGE_H   128
-#define INFO_Y    156
-#define INFO_H     72
+/* Last weather report, persisted so the cloud isn't blank at launch. */
+#define PERSIST_WEATHER 2
+typedef struct {
+  int16_t temp_c;
+  uint8_t icon;
+} StoredWeather;
 
-/* Tray frame thickness; the felt is inset by this much. */
-#define TRAY_INSET  6
+/* --- Layout ------------------------------------------------------------- */
+
+typedef struct {
+  GRect   ribbon;          /* layer frames, window coordinates */
+  GRect   stage;
+  GRect   info;
+
+  GRect   felt;            /* stage coordinates */
+  bool    round_tray;
+  int16_t tray_frame;      /* frame thickness around the felt */
+
+  GPoint  hour_c, tens_c, ones_c;   /* stage coordinates */
+  int16_t hour_r, hour24_r, minute_r;
+
+  /* Info-layer coordinates. */
+  GRect   panel;           /* backing plate for the whole info area */
+  GPoint  heart, weather, torch;
+  bool    chips_stacked;
+  bool    chip_plates;     /* give each chip its own backing plate */
+  GRect   journey_plate;
+  JourneyGeom journey;
+  GPoint  familiar;        /* round only: familiar off the ribbon */
+} Layout;
+
+static Layout s_lay;
+
+static void layout_build(GRect screen) {
+  Layout *L = &s_lay;
+  memset(L, 0, sizeof(*L));
+#if defined(PBL_ROUND)
+  /* Round: date pill at the top, round tray in the middle, heart and
+   * torch as stacked chips either side of it, weather and familiar on
+   * the upper diagonals, the journey along the bottom chord. Built for
+   * 260 x 260 and scaled from the screen size. */
+  int16_t S = screen.size.w;
+  #define R(v) ((int16_t)((v) * S / 260))
+  L->ribbon = GRect(R(66), R(18), R(128), R(26));
+  L->stage  = GRect(R(55), R(48), R(150), R(150));
+  L->info   = screen;
+  L->felt   = GRect(0, 0, R(150), R(150));
+  L->round_tray = true;
+  L->tray_frame = R(6);
+  L->hour_r = R(38);  L->hour24_r = R(42);  L->minute_r = R(23);
+  L->hour_c = GPoint(R(50), R(75));
+  L->tens_c = GPoint(R(109), R(50));
+  L->ones_c = GPoint(R(109), R(101));
+
+  L->chips_stacked = true;
+  L->chip_plates   = true;
+  L->heart   = GPoint(R(29), R(124));
+  L->torch   = GPoint(R(231), R(124));
+  L->weather  = GPoint(R(50), R(74));
+  L->familiar = GPoint(R(210), R(74));
+
+  L->journey_plate = GRect(R(46), R(201), R(168), R(44));
+  JourneyGeom *j = &L->journey;
+  j->ground_y = R(238);
+  j->camp     = GPoint(R(68), R(237));
+  j->path_x0  = R(80);
+  j->path_x1  = R(160);
+  j->walk_x0  = R(92);
+  j->walk_x1  = R(152);
+  j->sleep_label = GRect(R(50), R(204), R(36), R(14));
+  j->trail_label = GRect(R(168), R(212), R(42), R(18));
+  #undef R
+#else
+  /* Rectangular, 200 x 228:
+   *   0  - 28   ribbon
+   *   28 - 156  dice stage (tray + all three dice)
+   *   156 - 228 info: a row of stat chips over the journey scene. */
+  L->ribbon = GRect(0, 0, screen.size.w, 28);
+  L->stage  = GRect(0, 28, screen.size.w, 128);
+  L->info   = GRect(0, 156, screen.size.w, screen.size.h - 156);
+  L->tray_frame = 6;
+  L->felt   = GRect(6, 6, screen.size.w - 12, 128 - 12);
+  L->hour_r = 46;  L->hour24_r = 50;  L->minute_r = 27;
+  L->hour_c = GPoint(62, 62);
+  L->tens_c = GPoint(150, 37);
+  L->ones_c = GPoint(150, 90);
+
+  int16_t w = screen.size.w;
+  L->panel = GRect(4, 3, w - 8, L->info.size.h - 7);
+  L->heart   = GPoint(w * 18 / 100, 17);
+  L->weather = GPoint(w / 2, 17);
+  L->torch   = GPoint(w * 82 / 100, 17);
+
+  JourneyGeom *j = &L->journey;
+  j->ground_y = 63;
+  j->camp     = GPoint(19, 62);
+  j->path_x0  = 32;
+  j->path_x1  = 140;
+  j->walk_x0  = 44;
+  j->walk_x1  = 132;
+  j->sleep_label = GRect(2, 33, 34, 12);
+  j->trail_label = GRect(150, 36, 44, 24);
+#endif
+}
+
+/* --- Layers and dice ---------------------------------------------------- */
 
 static Layer *s_bg_layer;
 static Layer *s_ribbon_layer;
@@ -88,8 +186,6 @@ static void debug_roll_schedule(void) {
 }
 
 static void debug_roll_fire(void *context) {
-  APP_LOG(APP_LOG_LEVEL_INFO, "auto-roll tick: heap %u free",
-          (unsigned)heap_bytes_free());
   face_on_tap(0, 0);
   debug_roll_schedule();
 }
@@ -97,7 +193,6 @@ static void debug_roll_fire(void *context) {
 
 /* --- Readouts ----------------------------------------------------------- */
 
-/* "28°" in the user's unit, or an em dash before the first report. */
 static void format_temp(char *buf, size_t n) {
   if (!s_state.have_weather) {
     snprintf(buf, n, "\xE2\x80\x94");
@@ -110,8 +205,7 @@ static void format_temp(char *buf, size_t n) {
   snprintf(buf, n, "%d\xC2\xB0", t);
 }
 
-/* One decimal under 10 ("1.2k", "3.4km"), whole numbers above
- * ("12k", "15km"), so labels stay short. */
+/* One decimal under 10 ("4.2k", "3.1km"), whole numbers above. */
 static void format_scaled(char *buf, size_t n, int32_t tenths,
                           const char *suffix) {
   if (tenths < 0) tenths = 0;
@@ -128,7 +222,6 @@ static void format_trail(char *buf, size_t n) {
       format_scaled(buf, n, s_state.distance_m / 100, "km");
       break;
     case DIST_UNIT_MI:
-      /* 1 mi = 1609.344 m -> tenths of a mile = m / 160.9 */
       format_scaled(buf, n, s_state.distance_m * 10 / 1609, "mi");
       break;
     default:
@@ -148,18 +241,31 @@ static void bg_update(Layer *layer, GContext *ctx) {
   graphics_context_set_fill_color(ctx, theme_color(THEME_BG_EDGE));
   graphics_fill_rect(ctx, b, 0, GCornerNone);
   graphics_context_set_fill_color(ctx, theme_color(THEME_BG_BODY));
+#if defined(PBL_ROUND)
+  graphics_fill_circle(ctx, grect_center_point(&b), b.size.w / 2 - 3);
+#else
   graphics_fill_rect(ctx, GRect(2, 2, b.size.w - 4, b.size.h - 4), 3, GCornersAll);
+#endif
 }
 
 static void dice_stage_update(Layer *layer, GContext *ctx) {
-  GRect b = layer_get_bounds(layer);
+  GRect f = s_lay.felt;
+  int16_t t = s_lay.tray_frame;
 
-  graphics_context_set_fill_color(ctx, theme_color(THEME_TRAY_FRAME));
-  graphics_fill_rect(ctx, b, 6, GCornersAll);
-  graphics_context_set_fill_color(ctx, theme_color(THEME_TRAY_FELT));
-  graphics_fill_rect(ctx,
-    GRect(TRAY_INSET, TRAY_INSET, b.size.w - 2 * TRAY_INSET, b.size.h - 2 * TRAY_INSET),
-    4, GCornersAll);
+  graphics_context_set_antialiased(ctx, true);
+  if (s_lay.round_tray) {
+    GPoint c = grect_center_point(&f);
+    graphics_context_set_fill_color(ctx, theme_color(THEME_TRAY_FRAME));
+    graphics_fill_circle(ctx, c, f.size.w / 2);
+    graphics_context_set_fill_color(ctx, theme_color(THEME_TRAY_FELT));
+    graphics_fill_circle(ctx, c, f.size.w / 2 - t);
+  } else {
+    graphics_context_set_fill_color(ctx, theme_color(THEME_TRAY_FRAME));
+    graphics_fill_rect(ctx, GRect(f.origin.x - t, f.origin.y - t,
+                                  f.size.w + 2 * t, f.size.h + 2 * t), 6, GCornersAll);
+    graphics_context_set_fill_color(ctx, theme_color(THEME_TRAY_FELT));
+    graphics_fill_rect(ctx, f, 4, GCornersAll);
+  }
 
   /* All shadows first so no shadow lands on another die. Then the dice,
    * tens before ones: the ones die can overlap the tens die. */
@@ -177,20 +283,75 @@ static void ribbon_update(Layer *layer, GContext *ctx) {
                       s_state.bluetooth);
 }
 
-static void info_update(Layer *layer, GContext *ctx) {
-  GRect b = layer_get_bounds(layer);
-
-  /* Panel the info widgets sit on. */
+static void plate(GContext *ctx, GRect r) {
   graphics_context_set_fill_color(ctx, theme_color(THEME_BG_PANEL));
-  graphics_fill_rect(ctx, GRect(4, 3, b.size.w - 8, b.size.h - 7), 4, GCornersAll);
+  graphics_fill_rect(ctx, r, 6, GCornersAll);
+}
 
-  char temp[12], trail[12];
+/* A backing plate sized for a stacked chip at c. */
+static void chip_plate(GContext *ctx, GPoint c) {
+  plate(ctx, GRect(c.x - 22, c.y - 24, 44, 48));
+}
+
+static void info_update(Layer *layer, GContext *ctx) {
+  (void)layer;
+  graphics_context_set_antialiased(ctx, true);
+
+  if (s_lay.panel.size.w > 0) {
+    plate(ctx, s_lay.panel);
+    /* Faint rule between the stat row and the scene. */
+    graphics_context_set_stroke_color(ctx, theme_color(THEME_INK_FAINT));
+    graphics_context_set_stroke_width(ctx, 1);
+    for (int16_t x = s_lay.panel.origin.x + 10;
+         x < s_lay.panel.origin.x + s_lay.panel.size.w - 10; x += 4) {
+      graphics_draw_pixel(ctx, GPoint(x, 31));
+    }
+  }
+  if (s_lay.chip_plates) {
+    chip_plate(ctx, s_lay.heart);
+    chip_plate(ctx, s_lay.weather);
+    chip_plate(ctx, s_lay.torch);
+    plate(ctx, s_lay.journey_plate);
+  }
+
+  char hr[8], temp[12], batt[6], trail[12];
+  if (s_state.heart_rate > 0) snprintf(hr, sizeof(hr), "%d", s_state.heart_rate);
+  else snprintf(hr, sizeof(hr), "\xE2\x80\x94");
   format_temp(temp, sizeof(temp));
+  snprintf(batt, sizeof(batt), "%d", s_state.battery_pct);
   format_trail(trail, sizeof(trail));
-  journey_draw(ctx, b, temp, trail);
-  widgets_draw_heart(ctx, GPoint(24, 19), s_state.heart_rate);
-  widgets_draw_torch(ctx, GPoint(b.size.w - 26, b.size.h / 2 - 1),
-                     s_state.battery_pct);
+
+  bool st = s_lay.chips_stacked;
+  widgets_draw_chip(ctx, CHIP_HEART, 0, s_lay.heart, hr, st);
+  widgets_draw_chip(ctx, CHIP_WEATHER, s_state.weather_icon, s_lay.weather, temp, st);
+  widgets_draw_chip(ctx, CHIP_TORCH, widgets_torch_state(s_state.battery_pct),
+                    s_lay.torch, batt, st);
+
+  journey_draw(ctx, trail);
+
+#if defined(PBL_ROUND)
+  chip_plate(ctx, s_lay.familiar);
+  widgets_draw_familiar(ctx, s_lay.familiar, s_state.bluetooth, true);
+#endif
+}
+
+/* --- Dice --------------------------------------------------------------- */
+
+static bool s_use24;
+
+static int16_t hour_value(const struct tm *tt) {
+  if (s_use24) return (int16_t)tt->tm_hour;
+  int h = tt->tm_hour % 12;
+  return (int16_t)(h == 0 ? 12 : h);
+}
+
+/* (Re)creates the hour die as a D12 or D20 to match the hour mode. */
+static void setup_hour_die(void) {
+  time_t now = time(NULL);
+  struct tm *tt = localtime(&now);
+  s_use24 = settings_use_24h();
+  die_init(&s_hour_die, s_use24 ? DIE_HOUR24 : DIE_HOUR, s_lay.hour_c,
+           s_use24 ? s_lay.hour24_r : s_lay.hour_r, hour_value(tt));
 }
 
 /* --- Settings ----------------------------------------------------------- */
@@ -200,6 +361,10 @@ static void apply_settings(void) {
   theme_set(s->theme, s->dice_style);
   widgets_apply_theme(s->familiar);
   journey_set_goal(s->step_goal);
+  if (settings_use_24h() != s_use24 && !physics_is_active()) {
+    tumble_cancel(&s_hour_tumble);
+    setup_hour_die();
+  }
 }
 
 static void redraw_all(void) {
@@ -214,40 +379,39 @@ static void redraw_all(void) {
 void face_init(Window *window) {
   Layer *root = window_get_root_layer(window);
   GRect bounds = layer_get_bounds(root);
-
-  APP_LOG(APP_LOG_LEVEL_INFO, "face_init begin: heap %u free",
-          (unsigned)heap_bytes_free());
+  layout_build(bounds);
 
   settings_load();
   theme_set(settings_get()->theme, settings_get()->dice_style);
   window_set_background_color(window, theme_color(THEME_BG_BODY));
 
-  /* Defaults — overwritten by the initial push from main.c. */
-  s_state.hour        = 12;
-  s_state.minute      = 0;
-  s_state.battery_pct = 100;
-  s_state.bluetooth   = true;
+  s_state.battery_pct  = 100;
+  s_state.bluetooth    = true;
+  s_state.weather_icon = WEATHER_CLOUDY;
+  StoredWeather w;
+  if (persist_read_data(PERSIST_WEATHER, &w, sizeof(w)) == (int)sizeof(w)) {
+    s_state.have_weather   = true;
+    s_state.weather_temp_c = w.temp_c;
+    s_state.weather_icon   = w.icon < WEATHER_COUNT ? w.icon : WEATHER_CLOUDY;
+  }
 
   s_bg_layer = layer_create(bounds);
   layer_set_update_proc(s_bg_layer, bg_update);
   layer_add_child(root, s_bg_layer);
 
-  s_ribbon_layer = layer_create(GRect(0, 0, bounds.size.w, RIBBON_H));
+  s_ribbon_layer = layer_create(s_lay.ribbon);
   layer_set_update_proc(s_ribbon_layer, ribbon_update);
   layer_add_child(root, s_ribbon_layer);
 
-  /* Dice stage — one shared layer for the tray and all three dice.
-   * Die centres are stage-local. The hour die anchors the left; the two
-   * minute dice stack on the right, read top (tens) to bottom (ones). */
-  s_dice_layer = layer_create(GRect(0, STAGE_Y, bounds.size.w, STAGE_H));
+  s_dice_layer = layer_create(s_lay.stage);
   layer_set_update_proc(s_dice_layer, dice_stage_update);
   layer_add_child(root, s_dice_layer);
 
-  die_init(&s_hour_die, DIE_HOUR, GPoint(62, 62), 46, 12);
-  die_init(&s_tens_die, DIE_TENS, GPoint(150, 37), 27, 0);
-  die_init(&s_ones_die, DIE_ONES, GPoint(150, 90), 27, 0);
+  setup_hour_die();
+  die_init(&s_tens_die, DIE_TENS, s_lay.tens_c, s_lay.minute_r, 0);
+  die_init(&s_ones_die, DIE_ONES, s_lay.ones_c, s_lay.minute_r, 0);
 
-  s_info_layer = layer_create(GRect(0, INFO_Y, bounds.size.w, INFO_H));
+  s_info_layer = layer_create(s_lay.info);
   layer_set_update_proc(s_info_layer, info_update);
   layer_add_child(root, s_info_layer);
 
@@ -256,11 +420,11 @@ void face_init(Window *window) {
   tumble_init(&s_ones_tumble, &s_ones_die, s_dice_layer);
 
   physics_init(s_dice_layer, &s_hour_die, &s_tens_die, &s_ones_die,
-               GRect(TRAY_INSET, TRAY_INSET,
-                     bounds.size.w - 2 * TRAY_INSET, STAGE_H - 2 * TRAY_INSET));
+               s_lay.felt, s_lay.round_tray);
 
   widgets_init();
   journey_init(s_info_layer, settings_get()->step_goal);
+  journey_set_geometry(&s_lay.journey);
   apply_settings();
   APP_LOG(APP_LOG_LEVEL_INFO, "face_init done: heap %u free",
           (unsigned)heap_bytes_free());
@@ -317,20 +481,16 @@ static void poll_health(void) {
 }
 
 void face_on_tick(struct tm *tt, TimeUnits units_changed) {
-  int new_hour = tt->tm_hour % 12;
-  if (new_hour == 0) new_hour = 12;
   int new_minute = tt->tm_min;
 
   /* While a throw is in flight physics owns the dice. It settles on the
    * time sampled at the tap; the next tick catches up if the minute
    * moved meanwhile (at most one minute stale). */
   if (!physics_is_active()) {
-    update_die(&s_hour_die, &s_hour_tumble, TUMBLE_QUICK, new_hour);
+    update_die(&s_hour_die, &s_hour_tumble, TUMBLE_QUICK, hour_value(tt));
     update_die(&s_tens_die, &s_tens_tumble, TUMBLE_SHAKE, new_minute / 10);
     update_die(&s_ones_die, &s_ones_tumble, TUMBLE_SHAKE, new_minute % 10);
   }
-  s_state.hour = new_hour;
-  s_state.minute = new_minute;
 
   if ((units_changed & DAY_UNIT) || s_state.date_str[0] == '\0') {
     s_state.day_of_year = tt->tm_yday + 1;
@@ -383,21 +543,21 @@ void face_on_tap(AccelAxisType axis, int32_t direction) {
 
   time_t now = time(NULL);
   struct tm *tm_now = localtime(&now);
-  int hour = tm_now->tm_hour % 12;
-  if (hour == 0) hour = 12;
-  int minute = tm_now->tm_min;
-
-  physics_throw(hour, minute / 10, minute % 10);
+  physics_throw(hour_value(tm_now), tm_now->tm_min / 10, tm_now->tm_min % 10);
 }
 
 void face_on_bluetooth(bool connected) {
   s_state.bluetooth = connected;
   layer_mark_dirty(s_ribbon_layer);
+  layer_mark_dirty(s_info_layer);
 }
 
-void face_on_weather(int16_t temp_c) {
+void face_on_weather(int16_t temp_c, int16_t icon) {
   s_state.have_weather = true;
   s_state.weather_temp_c = temp_c;
+  if (icon >= 0 && icon < WEATHER_COUNT) s_state.weather_icon = (uint8_t)icon;
+  StoredWeather w = { .temp_c = temp_c, .icon = s_state.weather_icon };
+  persist_write_data(PERSIST_WEATHER, &w, sizeof(w));
   layer_mark_dirty(s_info_layer);
 }
 

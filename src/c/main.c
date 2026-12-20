@@ -41,7 +41,9 @@ static void connection_handler(bool connected) {
 static void inbox_received(DictionaryIterator *iter, void *context) {
   Tuple *temp_t = dict_find(iter, MESSAGE_KEY_WEATHER_TEMP);
   if (temp_t) {
-    face_on_weather((int16_t)temp_t->value->int32);
+    Tuple *code_t = dict_find(iter, MESSAGE_KEY_WEATHER_CODE);
+    face_on_weather((int16_t)temp_t->value->int32,
+                    code_t ? (int16_t)code_t->value->int32 : -1);
   }
   face_on_settings(iter);
 }

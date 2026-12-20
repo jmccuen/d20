@@ -13,6 +13,26 @@ static int s_width = 1;
 static int s_ox, s_oy;   /* current layer origin (absolute) */
 
 GFont fonts_get_system_font(const char *key) { return key; }
+GPoint grect_center_point(const GRect *r) { return GPoint(r->origin.x + r->size.w / 2, r->origin.y + r->size.h / 2); }
+bool g_24h = false;
+bool clock_is_24h_style(void) { return g_24h; }
+
+/* Approximate Gothic bold advance widths, px: digits, then a few others. */
+static int glyph_w(const char *f, unsigned char ch) {
+  int sz = !strcmp(f, "G14B") ? 14 : !strcmp(f, "G18B") ? 18 : !strcmp(f, "G24B") ? 24 : 28;
+  int digit = sz == 14 ? 7 : sz == 18 ? 9 : sz == 24 ? 12 : 14;
+  if (ch >= '0' && ch <= '9') return ch == '1' ? digit * 2 / 3 + 1 : digit;
+  if (ch == '.' || ch == ' ') return digit / 2;
+  if (ch == 'm' || ch == 'M') return digit * 3 / 2;
+  if (ch >= 0x80) return ch == 0xC2 ? 0 : digit / 2;   /* degree sign, dash bytes */
+  return digit;
+}
+GSize graphics_text_layout_get_content_size(const char *t, GFont f, GRect box,
+                                            GTextOverflowMode m, GTextAlignment a) {
+  int w = 0;
+  for (const unsigned char *p = (const unsigned char *)t; *p; p++) w += glyph_w(f, *p);
+  return GSize(w, 20);
+}
 
 static void emit_pts(GPath *p) {
   for (uint32_t i = 0; i < p->num_points; i++)
@@ -43,6 +63,9 @@ void graphics_fill_circle(GContext *c, GPoint p, uint16_t r) { fprintf(g_out, "F
 void graphics_draw_circle(GContext *c, GPoint p, uint16_t r) { fprintf(g_out, "DCIRC %d %d %d %d %d\n", s_stroke.argb, s_width, p.x + s_ox, p.y + s_oy, r); }
 void graphics_draw_line(GContext *c, GPoint a, GPoint b) {
   fprintf(g_out, "LINE %d %d %d %d %d %d\n", s_stroke.argb, s_width, a.x + s_ox, a.y + s_oy, b.x + s_ox, b.y + s_oy);
+}
+void graphics_draw_pixel(GContext *c, GPoint p) {
+  fprintf(g_out, "LINE %d 1 %d %d %d %d\n", s_stroke.argb, p.x + s_ox, p.y + s_oy, p.x + s_ox, p.y + s_oy);
 }
 void graphics_draw_text(GContext *c, const char *t, GFont f, GRect r, GTextOverflowMode m, GTextAlignment a, GTextAttributes *at) {
   fprintf(g_out, "TEXT %d %s %d %d %d %d %d %s\n", s_text.argb, f, r.origin.x + s_ox, r.origin.y + s_oy, r.size.w, r.size.h, a, t);

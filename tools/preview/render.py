@@ -7,9 +7,20 @@ os.makedirs(outdir, exist_ok=True)
 L = [0, 85, 170, 255]
 def col(a):
     a = int(a); return (L[(a >> 4) & 3], L[(a >> 2) & 3], L[a & 3], 255 if a >> 6 else 0)
-FONTS = {'G14B': ImageFont.truetype('arialbd.ttf', 12), 'G18B': ImageFont.truetype('arialbd.ttf', 15),
-         'G24B': ImageFont.truetype('arialbd.ttf', 20)}
-TOP = {'G14B': 3, 'G18B': 4, 'G24B': 5}
+# Gothic bold stand-in: a condensed bold face sized to Gothic's digit
+# height, drawn on Gothic's baseline (cap top / digit height per size).
+def _font(size):
+    for name in ('bahnschrift.ttf', 'arialnb.ttf', 'arialbd.ttf'):
+        try:
+            f = ImageFont.truetype(name, size)
+            if name == 'bahnschrift.ttf':
+                f.set_variation_by_name('Bold SemiCondensed')
+            return f
+        except Exception:
+            continue
+    return ImageFont.load_default()
+METRICS = {'G14B': (4, 10), 'G18B': (5, 12), 'G24B': (7, 16), 'G28B': (8, 19)}
+FONTS = {k: _font(int(h * 1.42)) for k, (t, h) in METRICS.items()}
 q = lambda v: min(3, int(v / 85 + 0.5))
 cache = {}
 def bmp(path):
@@ -20,12 +31,15 @@ def bmp(path):
 
 frames = []
 screen = None; layer = None; lo = None; name = None
+SW, SH, ROUND = 200, 228, 0
 for line in open(log, encoding='utf-8', errors='replace'):
     p = line.rstrip('\n').split(' ')
     cmd = p[0]
-    if cmd == 'FRAME':
+    if cmd == 'SCREEN':
+        SW, SH, ROUND = int(p[1]), int(p[2]), int(p[3])
+    elif cmd == 'FRAME':
         if screen: frames.append((name, screen))
-        name = p[1]; screen = Image.new('RGBA', (200, 228), (0, 0, 0, 255))
+        name = p[1]; screen = Image.new('RGBA', (SW, SH), (0, 0, 0, 255))
     elif cmd == 'BEGIN':
         x, y, w, h = map(int, p[1:5]); lo = (x, y)
         layer = Image.new('RGBA', (w, h), (0, 0, 0, 0)); d = ImageDraw.Draw(layer)
@@ -57,7 +71,8 @@ for line in open(log, encoding='utf-8', errors='replace'):
             c, f = int(p[1]), p[2]; x, y, w, h, al = map(int, p[3:8]); t = ' '.join(p[8:])
             font = FONTS[f]; tw = d.textlength(t, font=font)
             tx = x if al == 0 else x + (w - tw) / 2 if al == 1 else x + w - tw
-            d.text((tx - ox, y - oy + TOP[f]), t, fill=col(c), font=font)
+            top, hgt = METRICS[f]
+            d.text((tx - ox, y - oy + top + hgt), t, fill=col(c), font=font, anchor='ls')
         elif cmd == 'BMP':
             path = p[1]; sx, sy, sw, sh, x, y, n = map(int, p[2:9])
             remap = dict(tuple(map(int, kv.split(':'))) for kv in p[9:9 + n])
@@ -72,9 +87,16 @@ for line in open(log, encoding='utf-8', errors='replace'):
                     po[i, j] = col(k) if k >> 6 else (0, 0, 0, 0)
             layer.alpha_composite(out, (x - ox, y - oy))
 if screen: frames.append((name, screen))
+if ROUND:
+    mask = Image.new('L', (SW, SH), 0)
+    ImageDraw.Draw(mask).ellipse([0, 0, SW - 1, SH - 1], fill=255)
+    out = []
+    for n, im in frames:
+        bg = Image.new('RGBA', (SW, SH), (40, 40, 40, 255)); bg.paste(im, (0, 0), mask); out.append((n, bg))
+    frames = out
 for n, im in frames:
-    im.convert('RGB').resize((200 * scale, 228 * scale), Image.NEAREST).save(os.path.join(outdir, n + '.png'))
+    im.convert('RGB').resize((SW * scale, SH * scale), Image.NEAREST).save(os.path.join(outdir, n + '.png'))
 if len(frames) > 3:
-    ims = [im.convert('RGB').resize((400, 456), Image.NEAREST) for _, im in frames]
+    ims = [im.convert('RGB').resize((SW * 2, SH * 2), Image.NEAREST) for _, im in frames]
     ims[0].save(os.path.join(outdir, 'anim.gif'), save_all=True, append_images=ims[1:] + [ims[-1]] * 20, duration=33, loop=0)
 print(len(frames), 'frames')
