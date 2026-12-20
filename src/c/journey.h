@@ -1,7 +1,8 @@
 /*
  * journey.h — the adventure scene: a campfire at the trailhead (the
- * sleep indicator, with last night's hours), a dashed path along the
- * ground, the adventurer walking it as steps accumulate, and a goal flag.
+ * sleep indicator, with last night's hours), a winding trail, the
+ * adventurer walking it as steps accumulate, and a signpost at the end
+ * with today's steps (or distance) painted on it.
  *
  * The scene's geometry comes from face.c's layout, so the same code
  * serves the rectangular and round faces. journey.c owns the walk
@@ -15,13 +16,16 @@
 
 typedef struct {
   GPoint  camp;         /* bottom-centre of the campfire, on the ground */
+  GRect   sleep_label;  /* "6.2h", centred in this box */
+
+  /* The winding trail: y(x) = mid + amp * cos(2*pi * (x - low_x) / period),
+   * so it is lowest (furthest down the screen) at low_x. */
+  int16_t trail_x0, trail_x1;
+  int16_t mid, amp, period, low_x;
+
   int16_t walk_x0;      /* adventurer x at 0 steps */
   int16_t walk_x1;      /* adventurer x at the goal */
-  int16_t ground_y;     /* y of the path */
-  int16_t path_x0;      /* dashed path span */
-  int16_t path_x1;
-  GRect   sleep_label;  /* "6.2h" */
-  GRect   trail_label;  /* steps / distance readout */
+  GPoint  sign;         /* bottom-centre of the signpost carrying the steps */
 } JourneyGeom;
 
 void journey_init(Layer *layer, int32_t step_goal);

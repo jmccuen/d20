@@ -23,10 +23,10 @@
 
 #define MAX_PALETTE 16
 
-#define WEATHER_W  22
-#define WEATHER_H  16
-#define TORCH_W    14
-#define TORCH_H    24
+#define SKY_W      60
+#define SKY_H      38
+#define TORCH_W    28
+#define TORCH_H    48
 
 static GBitmap *s_banner;
 static GBitmap *s_feather;
@@ -127,10 +127,10 @@ void widgets_init(void) {
   }
   s_feather = load(RESOURCE_ID_IMAGE_FEATHER, "feather");
 #endif
-  s_heart = load(RESOURCE_ID_IMAGE_ICON_HEART, "heart");
-  load_strip(RESOURCE_ID_IMAGE_ICON_WEATHER, &s_weather_sheet, s_weather,
-             WEATHER_COUNT, WEATHER_W, WEATHER_H);
-  load_strip(RESOURCE_ID_IMAGE_ICON_TORCH, &s_torch_sheet, s_torch,
+  s_heart = load(RESOURCE_ID_IMAGE_HEART_LG, "heart");
+  load_strip(RESOURCE_ID_IMAGE_SKY, &s_weather_sheet, s_weather,
+             WEATHER_COUNT, SKY_W, SKY_H);
+  load_strip(RESOURCE_ID_IMAGE_TORCH_LG, &s_torch_sheet, s_torch,
              4, TORCH_W, TORCH_H);
 }
 
@@ -207,21 +207,21 @@ void widgets_draw_ribbon(GContext *ctx, GRect b, int16_t doy,
 #endif
 }
 
-/* --- Chips -------------------------------------------------------------- */
+/* --- Scene objects ---------------------------------------------------- */
 
-/* GOTHIC_24_BOLD: digits occupy roughly rows 7..23 of a 24 px line. */
-#define NUM_FONT     FONT_KEY_GOTHIC_24_BOLD
-#define NUM_TOP      7
-#define NUM_HEIGHT   16
-#define CHIP_GAP     3
+/* Text centred on (cx, cy) by its digits: Gothic bold leaves `top` blank
+ * rows above digits `h` tall. */
+static void text_centred(GContext *ctx, const char *t, const char *font_key,
+                         int16_t top, int16_t h, GPoint c, GColor color) {
+  graphics_context_set_text_color(ctx, color);
+  graphics_draw_text(ctx, t, fonts_get_system_font(font_key),
+    GRect(c.x - 40, c.y - h / 2 - top, 80, h + top + 8),
+    GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+}
 
-static GBitmap *chip_icon(ChipKind kind, uint8_t variant) {
-  switch (kind) {
-    case CHIP_HEART:   return s_heart;
-    case CHIP_WEATHER: return s_weather[variant < WEATHER_COUNT ? variant : WEATHER_CLOUDY];
-    case CHIP_TORCH:   return s_torch[variant < 4 ? variant : 0];
-    default:           return NULL;
-  }
+static void draw_centred(GContext *ctx, GBitmap *bmp, GPoint c) {
+  GSize sz = bitmap_size(bmp);
+  draw_bitmap_at(ctx, bmp, GPoint(c.x - sz.w / 2, c.y - sz.h / 2));
 }
 
 uint8_t widgets_torch_state(uint8_t pct) {
@@ -231,31 +231,31 @@ uint8_t widgets_torch_state(uint8_t pct) {
   return 3;
 }
 
-void widgets_draw_chip(GContext *ctx, ChipKind kind, uint8_t variant,
-                       GPoint c, const char *text, bool stacked) {
-  GBitmap *icon = chip_icon(kind, variant);
-  GSize isz = bitmap_size(icon);
-  GFont font = fonts_get_system_font(NUM_FONT);
-  GSize tsz = graphics_text_layout_get_content_size(text, font,
-    GRect(0, 0, 80, 30), GTextOverflowModeFill, GTextAlignmentLeft);
+void widgets_draw_heart(GContext *ctx, GPoint c, const char *bpm) {
+  draw_centred(ctx, s_heart, c);
+  /* Written in the upper body of the heart, where it is widest. Fixed
+   * white on the fixed red art. */
+  bool wide = strlen(bpm) > 2;
+  text_centred(ctx, bpm,
+               wide ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD,
+               wide ? 4 : 5, wide ? 10 : 12,
+               GPoint(c.x, c.y - 3), GColorWhite);
+}
 
-  graphics_context_set_text_color(ctx, theme_color(THEME_INK));
-  if (stacked) {
-    /* Icon above the number, both centred on c.x; the pair is centred
-     * on c.y. */
-    int16_t h = isz.h + CHIP_GAP + NUM_HEIGHT;
-    int16_t top = c.y - h / 2;
-    draw_bitmap_at(ctx, icon, GPoint(c.x - isz.w / 2, top));
-    graphics_draw_text(ctx, text, font,
-      GRect(c.x - 30, top + isz.h + CHIP_GAP - NUM_TOP, 60, 30),
-      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
-  } else {
-    /* Icon left of the number; the pair is centred on c. */
-    int16_t w = isz.w + CHIP_GAP + tsz.w;
-    int16_t left = c.x - w / 2;
-    draw_bitmap_at(ctx, icon, GPoint(left, c.y - isz.h / 2));
-    graphics_draw_text(ctx, text, font,
-      GRect(left + isz.w + CHIP_GAP, c.y - NUM_HEIGHT / 2 - NUM_TOP, tsz.w + 4, 30),
-      GTextOverflowModeFill, GTextAlignmentLeft, NULL);
-  }
+void widgets_draw_weather(GContext *ctx, GPoint c, uint8_t icon, const char *temp) {
+  if (icon >= WEATHER_COUNT) icon = WEATHER_CLOUDY;
+  draw_centred(ctx, s_weather[icon], c);
+  /* The cloud body spans rows 13..29 of the frame (centre 21); the clear
+   * sky's wisp sits lower and to the right. Fixed black on the fixed
+   * white / grey cloud art. */
+  GPoint t = GPoint(c.x, c.y - SKY_H / 2 + 21);
+  if (icon == WEATHER_CLEAR) t = GPoint(c.x + 7, c.y - SKY_H / 2 + 25);
+  text_centred(ctx, temp, FONT_KEY_GOTHIC_24_BOLD, 7, 16, t, GColorBlack);
+}
+
+void widgets_draw_torch(GContext *ctx, GPoint top, uint8_t pct, const char *pct_text) {
+  GBitmap *f = s_torch[widgets_torch_state(pct)];
+  draw_bitmap_at(ctx, f, GPoint(top.x - TORCH_W / 2, top.y));
+  text_centred(ctx, pct_text, FONT_KEY_GOTHIC_18_BOLD, 5, 12,
+               GPoint(top.x, top.y + TORCH_H + 7), theme_color(THEME_INK));
 }

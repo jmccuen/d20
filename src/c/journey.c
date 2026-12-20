@@ -1,5 +1,5 @@
 /*
- * journey.c — campfire, path, adventurer and goal flag.
+ * journey.c — campfire, winding trail, adventurer and signpost.
  *
  * Adventurer position is a fixed-point fraction of the walk span,
  * 0..TRAIL_MAX, so the slide animation is independent of the layout.
@@ -41,7 +41,7 @@ static struct {
 static GBitmap *s_idle;
 static GBitmap *s_walk[3];
 static GBitmap *s_camp;
-static GBitmap *s_flag;
+static GBitmap *s_sign;
 
 /* --- Slide animation ---------------------------------------------------- */
 
@@ -109,7 +109,7 @@ void journey_init(Layer *layer, int32_t step_goal) {
   s_walk[1] = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_MAGE_WALK_2);
   s_walk[2] = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_MAGE_WALK_3);
   s_camp    = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_CAMP);
-  s_flag    = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_ICON_FLAG);
+  s_sign    = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_SIGN);
 }
 
 void journey_deinit(void) {
@@ -118,7 +118,7 @@ void journey_deinit(void) {
     s_j.slide = NULL;
   }
   s_j.layer = NULL;
-  GBitmap **all[] = { &s_idle, &s_walk[0], &s_walk[1], &s_walk[2], &s_camp, &s_flag };
+  GBitmap **all[] = { &s_idle, &s_walk[0], &s_walk[1], &s_walk[2], &s_camp, &s_sign };
   for (unsigned i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
     if (*all[i]) { gbitmap_destroy(*all[i]); *all[i] = NULL; }
   }
@@ -163,35 +163,42 @@ static void draw_bottom_centred(GContext *ctx, GBitmap *bmp, int16_t x,
     GRect(x - sz.w / 2, bottom - sz.h, sz.w, sz.h));
 }
 
-/* Text vertically centred in r on its digits. Uses the big font when it
- * fits the width, else the next size down. */
-static void draw_label(GContext *ctx, const char *txt, GRect r, bool allow_big) {
-  GFont big = fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD);
-  GSize sz = graphics_text_layout_get_content_size(txt, big,
-    GRect(0, 0, 100, 30), GTextOverflowModeFill, GTextAlignmentLeft);
-  bool use_big = allow_big && sz.w <= r.size.w;
-  GFont font = use_big ? big : fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
-  int16_t top = use_big ? 7 : 5;      /* blank rows above the digits */
-  int16_t h   = use_big ? 16 : 12;    /* digit height */
-  graphics_context_set_text_color(ctx, theme_color(THEME_INK));
-  graphics_draw_text(ctx, txt, font,
-    GRect(r.origin.x - 6, r.origin.y + (r.size.h - h) / 2 - top, r.size.w + 12, 30),
-    GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+static int16_t trail_y(const JourneyGeom *g, int16_t x) {
+  int32_t a = (int32_t)(x - g->low_x) * TRIG_MAX_ANGLE / g->period;
+  return g->mid + (int16_t)((int32_t)g->amp * cos_lookup(a) / TRIG_MAX_RATIO);
 }
 
 void journey_draw(GContext *ctx, const char *trail_label) {
   const JourneyGeom *g = &s_j.g;
 
-  /* Path: dashes along the ground; sparser while sleeping. */
+  /* Trail: a worn path of short dashes following the curve. Sparser
+   * while sleeping. */
   graphics_context_set_stroke_color(ctx, theme_color(THEME_TRAIL));
   graphics_context_set_stroke_width(ctx, 2);
-  int16_t period = s_j.sleeping ? 10 : 7;
-  for (int16_t x = g->path_x0; x < g->path_x1; x += period) {
-    int16_t e = x + 3 < g->path_x1 ? x + 3 : g->path_x1;
-    graphics_draw_line(ctx, GPoint(x, g->ground_y), GPoint(e, g->ground_y));
+  int16_t on = 4, period = s_j.sleeping ? 9 : 6;
+  for (int16_t x = g->trail_x0; x < g->trail_x1; x += period) {
+    int16_t e = x + on < g->trail_x1 ? x + on : g->trail_x1;
+    graphics_draw_line(ctx, GPoint(x, trail_y(g, x)), GPoint(e, trail_y(g, e)));
   }
 
-  draw_bottom_centred(ctx, s_flag, g->path_x1 + 3, g->ground_y + 1);
+  /* Signpost at the end of the trail, steps painted on the board
+   * (fixed dark ink on the fixed light wood). */
+  if (s_sign) {
+    GSize sz = gbitmap_get_bounds(s_sign).size;
+    GRect r = GRect(g->sign.x - sz.w / 2, g->sign.y - sz.h, sz.w, sz.h);
+    graphics_context_set_compositing_mode(ctx, GCompOpSet);
+    graphics_draw_bitmap_in_rect(ctx, s_sign, r);
+    GFont big = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+    GSize tsz = graphics_text_layout_get_content_size(trail_label, big,
+      GRect(0, 0, 100, 30), GTextOverflowModeFill, GTextAlignmentLeft);
+    bool fits = tsz.w <= sz.w - 6;
+    graphics_context_set_text_color(ctx, GColorBlack);
+    graphics_draw_text(ctx, trail_label,
+      fits ? big : fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD),
+      GRect(r.origin.x - 4, r.origin.y + 11 - 6 - (fits ? 5 : 4), sz.w + 8, 24),
+      GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  }
+
   draw_bottom_centred(ctx, s_camp, g->camp.x, g->camp.y);
 
   /* Last night's sleep beside the campfire. */
@@ -202,23 +209,28 @@ void journey_draw(GContext *ctx, const char *trail_label) {
     int32_t deci = s_j.sleep_secs * 10 / 3600;
     snprintf(buf, sizeof(buf), "%ld.%ldh", (long)(deci / 10), (long)(deci % 10));
   }
-  draw_label(ctx, buf, g->sleep_label, false);
-  draw_label(ctx, trail_label, g->trail_label, true);
+  graphics_context_set_text_color(ctx, theme_color(THEME_INK));
+  graphics_draw_text(ctx, buf, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+    GRect(g->sleep_label.origin.x - 6,
+          g->sleep_label.origin.y + (g->sleep_label.size.h - 12) / 2 - 5,
+          g->sleep_label.size.w + 12, 24),
+    GTextOverflowModeFill, GTextAlignmentCenter, NULL);
 
-  /* Adventurer: walk frames while sliding (advanced by distance so the
-   * feet match the ground), idle otherwise. */
+  /* Adventurer on the trail: walk frames while sliding (advanced by
+   * distance so the feet match the ground), idle otherwise. */
   int16_t x = g->walk_x0
             + (int16_t)((int64_t)(g->walk_x1 - g->walk_x0) * s_j.p_current / TRAIL_MAX);
+  int16_t ground = trail_y(g, x) + 2;
   GBitmap *frame = s_idle;
   if (s_j.slide && !s_j.sleeping) {
     frame = s_walk[(x / STRIDE_PX) % 3];
   }
-  draw_bottom_centred(ctx, frame, x, g->ground_y + 1);
+  draw_bottom_centred(ctx, frame, x, ground);
 
   if (s_j.sleeping) {
     graphics_context_set_text_color(ctx, theme_color(THEME_INK));
     graphics_draw_text(ctx, "z", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-      GRect(x + 8, g->ground_y - 44, 14, 22),
+      GRect(x + 8, ground - 44, 14, 22),
       GTextOverflowModeFill, GTextAlignmentLeft, NULL);
   }
 }

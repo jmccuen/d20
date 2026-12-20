@@ -61,26 +61,6 @@
         },
         {
           "type": "bitmap",
-          "name": "IMAGE_ICON_HEART",
-          "file": "icons/heart.png"
-        },
-        {
-          "type": "bitmap",
-          "name": "IMAGE_ICON_WEATHER",
-          "file": "icons/weather.png"
-        },
-        {
-          "type": "bitmap",
-          "name": "IMAGE_ICON_TORCH",
-          "file": "icons/torch.png"
-        },
-        {
-          "type": "bitmap",
-          "name": "IMAGE_ICON_FLAG",
-          "file": "icons/flag.png"
-        },
-        {
-          "type": "bitmap",
           "name": "IMAGE_MAGE_IDLE",
           "file": "scene/mage_idle_1.png"
         },
@@ -103,6 +83,26 @@
           "type": "bitmap",
           "name": "IMAGE_CAMP",
           "file": "scene/camp.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_HEART_LG",
+          "file": "scene/heart_lg.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_SKY",
+          "file": "scene/sky.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_TORCH_LG",
+          "file": "scene/torch_lg.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_SIGN",
+          "file": "scene/sign.png"
         },
         {
           "type": "bitmap",

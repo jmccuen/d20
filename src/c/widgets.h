@@ -1,19 +1,13 @@
 /*
- * widgets.h — date ribbon, familiar, and the stat chips (heart rate,
- * weather, battery torch).
+ * widgets.h — date ribbon, familiar, and the scene objects that carry
+ * the stats: heart (heart rate), cloud (weather), torch (battery).
  */
 
 #pragma once
 
 #include <pebble.h>
 
-typedef enum {
-  CHIP_HEART,     /* variant unused */
-  CHIP_WEATHER,   /* variant: WeatherIcon */
-  CHIP_TORCH,     /* variant: widgets_torch_state(pct) */
-} ChipKind;
-
-/* Frame order of resources/icons/weather.png (tools/gen_icons.py). */
+/* Frame order of resources/scene/sky.png (tools/gen_icons.py). */
 typedef enum {
   WEATHER_CLEAR,
   WEATHER_PARTLY,
@@ -47,7 +41,13 @@ void widgets_draw_familiar(GContext *ctx, GPoint c, bool bluetooth, bool on_pane
 /* Torch frame for a battery percentage: 0 full .. 3 out. */
 uint8_t widgets_torch_state(uint8_t pct);
 
-/* Icon + number centred on `c`. stacked: icon above the number;
- * otherwise icon to the left of it. */
-void widgets_draw_chip(GContext *ctx, ChipKind kind, uint8_t variant,
-                       GPoint c, const char *text, bool stacked);
+/* The scene objects. Each carries its own number, so every number keeps
+ * a fixed place and a high-contrast surface:
+ *   heart   — big heart centred on c, BPM written inside in white
+ *   weather — a cloud dressed for the weather centred on c, the
+ *             temperature written on the cloud
+ *   torch   — 2x torch whose flame burns down with the battery; top is
+ *             the top-centre of the sprite, the number sits beneath it */
+void widgets_draw_heart(GContext *ctx, GPoint c, const char *bpm);
+void widgets_draw_weather(GContext *ctx, GPoint c, uint8_t icon, const char *temp);
+void widgets_draw_torch(GContext *ctx, GPoint top, uint8_t pct, const char *pct_text);

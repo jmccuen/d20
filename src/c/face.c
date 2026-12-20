@@ -68,9 +68,11 @@ typedef struct {
 
   /* Info-layer coordinates. */
   GRect   panel;           /* backing plate for the whole info area */
-  GPoint  heart, weather, torch;
-  bool    chips_stacked;
-  bool    chip_plates;     /* give each chip its own backing plate */
+  GPoint  heart;           /* centre */
+  GPoint  weather;         /* centre of the cloud frame */
+  GPoint  torch;           /* top-centre; its number sits beneath */
+  GRect   torch_plate;     /* round: plates behind torch and familiar */
+  GRect   familiar_plate;
   GRect   journey_plate;
   JourneyGeom journey;
   GPoint  familiar;        /* round only: familiar off the ribbon */
@@ -99,23 +101,22 @@ static void layout_build(GRect screen) {
   L->tens_c = GPoint(R(109), R(50));
   L->ones_c = GPoint(R(109), R(101));
 
-  L->chips_stacked = true;
-  L->chip_plates   = true;
-  L->heart   = GPoint(R(29), R(124));
-  L->torch   = GPoint(R(231), R(124));
-  L->weather  = GPoint(R(50), R(74));
-  L->familiar = GPoint(R(210), R(74));
+  L->weather  = GPoint(R(54), R(76));
+  L->familiar = GPoint(R(210), R(76));
+  L->familiar_plate = GRect(R(192), R(58), R(36), R(34));
+  L->heart    = GPoint(R(30), R(132));
+  L->torch    = GPoint(R(230), R(100));
+  L->torch_plate = GRect(R(208), R(98), R(44), R(70));
 
   L->journey_plate = GRect(R(46), R(201), R(168), R(44));
   JourneyGeom *j = &L->journey;
-  j->ground_y = R(238);
-  j->camp     = GPoint(R(68), R(237));
-  j->path_x0  = R(80);
-  j->path_x1  = R(160);
-  j->walk_x0  = R(92);
-  j->walk_x1  = R(152);
-  j->sleep_label = GRect(R(50), R(204), R(36), R(14));
-  j->trail_label = GRect(R(168), R(212), R(42), R(18));
+  j->camp        = GPoint(R(64), R(242));
+  j->sleep_label = GRect(R(46), R(204), R(36), R(14));
+  j->trail_x0 = R(78);   j->trail_x1 = R(186);
+  j->mid = R(233);       j->amp = R(4);
+  j->period = R(64);     j->low_x = R(122);
+  j->walk_x0 = R(92);    j->walk_x1 = R(150);
+  j->sign = GPoint(R(186), R(245));
   #undef R
 #else
   /* Rectangular, 200 x 228:
@@ -132,21 +133,23 @@ static void layout_build(GRect screen) {
   L->tens_c = GPoint(150, 37);
   L->ones_c = GPoint(150, 90);
 
+  /* Info area as one little scene: heart, sleep and campfire down the
+   * left; the cloud in the sky; the trail winding from the fire, under
+   * the cloud, to the signpost; the torch on the right. */
   int16_t w = screen.size.w;
-  L->panel = GRect(4, 3, w - 8, L->info.size.h - 7);
-  L->heart   = GPoint(w * 18 / 100, 17);
-  L->weather = GPoint(w / 2, 17);
-  L->torch   = GPoint(w * 82 / 100, 17);
+  L->panel   = GRect(4, 3, w - 8, L->info.size.h - 7);
+  L->heart   = GPoint(24, 19);
+  L->weather = GPoint(96, 22);
+  L->torch   = GPoint(w - 20, 5);
 
   JourneyGeom *j = &L->journey;
-  j->ground_y = 63;
-  j->camp     = GPoint(19, 62);
-  j->path_x0  = 32;
-  j->path_x1  = 140;
-  j->walk_x0  = 44;
-  j->walk_x1  = 132;
-  j->sleep_label = GRect(2, 33, 34, 12);
-  j->trail_label = GRect(150, 36, 44, 24);
+  j->camp        = GPoint(22, 67);
+  j->sleep_label = GRect(6, 35, 36, 12);
+  j->trail_x0 = 34;   j->trail_x1 = 146;
+  j->mid = 57;        j->amp = 6;
+  j->period = 76;     j->low_x = 96;
+  j->walk_x0 = 48;    j->walk_x1 = 106;
+  j->sign = GPoint(144, 67);
 #endif
 }
 
@@ -288,31 +291,14 @@ static void plate(GContext *ctx, GRect r) {
   graphics_fill_rect(ctx, r, 6, GCornersAll);
 }
 
-/* A backing plate sized for a stacked chip at c. */
-static void chip_plate(GContext *ctx, GPoint c) {
-  plate(ctx, GRect(c.x - 22, c.y - 24, 44, 48));
-}
-
 static void info_update(Layer *layer, GContext *ctx) {
   (void)layer;
   graphics_context_set_antialiased(ctx, true);
 
-  if (s_lay.panel.size.w > 0) {
-    plate(ctx, s_lay.panel);
-    /* Faint rule between the stat row and the scene. */
-    graphics_context_set_stroke_color(ctx, theme_color(THEME_INK_FAINT));
-    graphics_context_set_stroke_width(ctx, 1);
-    for (int16_t x = s_lay.panel.origin.x + 10;
-         x < s_lay.panel.origin.x + s_lay.panel.size.w - 10; x += 4) {
-      graphics_draw_pixel(ctx, GPoint(x, 31));
-    }
-  }
-  if (s_lay.chip_plates) {
-    chip_plate(ctx, s_lay.heart);
-    chip_plate(ctx, s_lay.weather);
-    chip_plate(ctx, s_lay.torch);
-    plate(ctx, s_lay.journey_plate);
-  }
+  if (s_lay.panel.size.w > 0) plate(ctx, s_lay.panel);
+  if (s_lay.journey_plate.size.w > 0) plate(ctx, s_lay.journey_plate);
+  if (s_lay.torch_plate.size.w > 0) plate(ctx, s_lay.torch_plate);
+  if (s_lay.familiar_plate.size.w > 0) plate(ctx, s_lay.familiar_plate);
 
   char hr[8], temp[12], batt[6], trail[12];
   if (s_state.heart_rate > 0) snprintf(hr, sizeof(hr), "%d", s_state.heart_rate);
@@ -321,16 +307,14 @@ static void info_update(Layer *layer, GContext *ctx) {
   snprintf(batt, sizeof(batt), "%d", s_state.battery_pct);
   format_trail(trail, sizeof(trail));
 
-  bool st = s_lay.chips_stacked;
-  widgets_draw_chip(ctx, CHIP_HEART, 0, s_lay.heart, hr, st);
-  widgets_draw_chip(ctx, CHIP_WEATHER, s_state.weather_icon, s_lay.weather, temp, st);
-  widgets_draw_chip(ctx, CHIP_TORCH, widgets_torch_state(s_state.battery_pct),
-                    s_lay.torch, batt, st);
-
+  /* Sky first, then the ground scene (the adventurer may walk in front
+   * of the cloud's edge), then heart and torch. */
+  widgets_draw_weather(ctx, s_lay.weather, s_state.weather_icon, temp);
   journey_draw(ctx, trail);
+  widgets_draw_heart(ctx, s_lay.heart, hr);
+  widgets_draw_torch(ctx, s_lay.torch, s_state.battery_pct, batt);
 
 #if defined(PBL_ROUND)
-  chip_plate(ctx, s_lay.familiar);
   widgets_draw_familiar(ctx, s_lay.familiar, s_state.bluetooth, true);
 #endif
 }
