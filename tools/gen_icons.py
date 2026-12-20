@@ -2,12 +2,14 @@
 gen_icons.py — build the info-area sprites.
 
 Writes into resources/:
-  scene/heart_lg.png                 30x26 heart; the BPM is written inside
+  scene/heart_lg.png                 34x30 heart; the BPM is written inside
   scene/sky.png                      6 frames of 60x38: a cloud big enough
                                      to carry the temperature, dressed for
                                      the weather (clear, partly, cloudy,
                                      rain, snow, storm)
-  scene/torch_lg.png                 4 frames of 28x48 (the torch, 2x)
+  scene/torch_lg.png                 4 frames of 32x58: torch with a big
+                                     layered flame (full, half, embers, out);
+                                     the battery number sits in its core
   scene/mage_*.png, scene/camp.png   the original mage and camp art,
                                      scaled 2x (nearest neighbour)
 
@@ -62,71 +64,13 @@ def paste(dst, src, x, y):
     dst.alpha_composite(src, (x, y))
 
 
-# --- Torch --------------------------------------------------------------
-
-def flame(h, w=8):
-    """Teardrop flame of height h whose base sits on the bottom row."""
-    cx = 7
-
-    def inside(x, y):
-        t = (y - (16 - h)) / h            # 0 at tip, 1 at base
-        if t < 0 or t > 1:
-            return False
-        half = (w / 2) * math.sin(min(1.0, t * 1.15) * math.pi / 2) ** 0.8
-        if t > 0.8:
-            half *= 1 - (t - 0.8) * 1.5
-        return abs(x - cx) <= half + 0.3
-
-    def shade(x, y):
-        t = (y - (16 - h)) / h
-        if abs(x - cx) <= 1.2 and t > 0.55:
-            return W
-        if abs(x - cx) <= 2.3 and t > 0.3:
-            return YEL
-        return None
-    return raster(14, 16, inside, ORA, outline=DORA, shade=shade)
-
-
-def torch_frames():
-    """The torch at 1x, 4 frames of 14x24 (full, half, embers, out);
-    shipped at 2x by torch_lg()."""
-    frames = []
-    for state in range(4):
-        f = Image.new("RGBA", (14, 24), CLEAR)
-        # handle
-        for y in range(14, 24):
-            for x in range(5, 9):
-                edge = x in (5, 8) or y == 23
-                f.putpixel((x, y), K if edge else (BROWN if (y + x) % 5 else DBROWN))
-        # cup
-        for x in range(3, 11):
-            f.putpixel((x, 12), K)
-            f.putpixel((x, 13), K if x in (3, 10) else DGRAY)
-        if state == 0:
-            f.alpha_composite(flame(14, 9), (0, -4))
-        elif state == 1:
-            f.alpha_composite(flame(9, 7), (0, -4))
-        elif state == 2:
-            for x, y in ((6, 11), (7, 10), (8, 11), (5, 11), (9, 11)):
-                f.putpixel((x, y), DORA if x in (5, 9) else ORA)
-            f.putpixel((7, 11), YEL)
-        else:
-            for x, y in ((7, 9), (8, 7), (7, 5)):
-                f.putpixel((x, y), DGRAY)
-        frames.append(f)
-    sheet = Image.new("RGBA", (14 * 4, 24), CLEAR)
-    for i, fr in enumerate(frames):
-        sheet.alpha_composite(fr, (14 * i, 0))
-    return sheet
-
-
 # --- Scene-sized pieces ---------------------------------------------------
 
 TAN, LTAN, DTAN = rgb(0xFFAA55), rgb(0xFFFFAA), rgb(0xAA5500)
 CREAM = rgb(0xFFFFFF)
 
 
-def heart_lg(w=30, h=26):
+def heart_lg(w=34, h=30):
     sx, sy = w / 16, h / 14
 
     def inside(x, y):
@@ -140,9 +84,9 @@ def heart_lg(w=30, h=26):
         return abs(x - 8) <= 7.6 * (13.8 - y) / 8.6
 
     def shade(x, y):
-        if (x - 8) ** 2 + (y - 7) ** 2 < 7:
+        if (x - 6.5) ** 2 + (y - 5.5) ** 2 < 4:   # highlight, clear of the number
             return PINK
-        if y > 15 and x > 17 and (x - 15) + (y - 13) > 7:
+        if y > 17 and x > 19 and (x - 17) + (y - 15) > 8:
             return DRED
         return None
     return raster(w, h, inside, RED, shade=shade)
@@ -228,9 +172,86 @@ def sky_frames():
     return sheet
 
 
+TW, TH = 32, 58          # torch frame
+CORE_Y = 22              # centre of the flame core (TORCH_CORE_Y in widgets.c)
+PALE = rgb(0xFFFFAA)
+
+
+def flame_mask(tip, base, half_w, cx=16.0, lean=2.0):
+    """Teardrop: pointed tip at row `tip`, round belly, base at `base`.
+    The tip leans right by `lean` px, like a flame in a draught."""
+    h = base - tip
+
+    def inside(x, y):
+        t = (y - tip) / h
+        if t < 0 or t > 1:
+            return False
+        if t < 0.72:
+            w = half_w * math.sin(t / 0.72 * math.pi / 2) ** 0.85
+        else:
+            w = half_w * (1 - ((t - 0.72) / 0.28) ** 2 * 0.45)
+        c = cx + lean * (1 - t) ** 2
+        return abs(x - c) <= w
+    return inside
+
+
+def layered_flame(tip, base, half_w):
+    im = Image.new("RGBA", (TW, TH), CLEAR)
+    h = base - tip
+    layers = [  # (tip shift, half-width scale, fill, edge)
+        (0.00, 1.00, DORA, DRED),
+        (0.18, 0.80, ORA, ORA),
+        (0.34, 0.62, YEL, YEL),
+        (0.46, 0.46, PALE, PALE),
+    ]
+    for shift, scale, fill, edge in layers:
+        m = flame_mask(tip + h * shift, base - 1 - h * shift * 0.15,
+                       half_w * scale, lean=2.0 * (1 - shift))
+        im.alpha_composite(raster(TW, TH, m, fill, outline=edge))
+    return im
+
+
 def torch_lg():
-    t = torch_frames()
-    return t.resize((t.width * 2, t.height * 2), Image.NEAREST)
+    """4 frames of 32x58: full, half, embers, out. Big layered flame whose
+    pale core (centred on CORE_Y) carries the battery number."""
+    frames = []
+    for state in range(4):
+        f = Image.new("RGBA", (TW, TH), CLEAR)
+        # Handle: a tapering wooden stick.
+        for y in range(38, TH):
+            t = (y - 38) / (TH - 38)
+            half = 5 - 2 * t
+            for x in range(TW):
+                d = abs(x + 0.5 - 16)
+                if d <= half:
+                    edge = d > half - 1 or y == TH - 1
+                    grain = DBROWN if (x * 3 + y) % 7 == 0 else BROWN
+                    f.putpixel((x, y), K if edge else grain)
+        # Iron cup with two rivets.
+        for y in range(33, 39):
+            half = 9 - (y - 33) * 0.6
+            for x in range(TW):
+                d = abs(x + 0.5 - 16)
+                if d <= half:
+                    edge = d > half - 1 or y in (33, 38)
+                    f.putpixel((x, y), K if edge else (LGRAY if y == 34 else DGRAY))
+        for x in (11, 20):
+            f.putpixel((x, 36), LGRAY)
+        if state == 0:
+            f.alpha_composite(layered_flame(0, 35, 14.5))
+        elif state == 1:
+            f.alpha_composite(layered_flame(9, 35, 12.0))
+        elif state == 2:
+            f.alpha_composite(layered_flame(25, 35, 6.5))
+        else:
+            for k, (x, y) in enumerate(((16, 30), (17, 27), (17, 24), (16, 21), (15, 18), (16, 15))):
+                f.putpixel((x, y), DGRAY if k < 4 else LGRAY)
+                f.putpixel((x + 1, y), DGRAY if k < 3 else LGRAY)
+        frames.append(f)
+    sheet = Image.new("RGBA", (TW * 4, TH), CLEAR)
+    for i, fr in enumerate(frames):
+        sheet.alpha_composite(fr, (TW * i, 0))
+    return sheet
 
 
 def scale2(src, dst):

@@ -105,7 +105,7 @@ static void layout_build(GRect screen) {
   L->weather  = GPoint(R(54), R(76));
   L->familiar = GPoint(R(208), R(72));
   L->heart    = GPoint(R(30), R(132));
-  L->torch    = GPoint(R(230), R(108));
+  L->torch    = GPoint(R(228), R(102));
 
   JourneyGeom *j = &L->journey;
   j->camp        = GPoint(R(72), R(232));
@@ -116,6 +116,7 @@ static void layout_build(GRect screen) {
   j->walk_x0 = R(98);    j->walk_x1 = R(160);
   j->ink   = THEME_PAGE_INK;
   j->trail = THEME_PAGE_TRAIL;
+  j->ground_bg = THEME_BG_BODY;
   #undef R
 #else
   /* Rectangular, 200 x 228:
@@ -134,28 +135,28 @@ static void layout_build(GRect screen) {
   L->tens_c = GPoint(143, 37);
   L->ones_c = GPoint(157, 90);
 
-  /* Info area as one little scene. The adventurer plus the steps under
-   * their feet take most of the height, so the scene is split across
-   * the width: campfire (sleep above it) and the trail winding to the
-   * goal flag on the left, sky above them; the cloud and, under it,
-   * the heart in the right-hand block, where the adventurer never
-   * walks, so neither number is ever covered; the torch at the right
-   * edge with the battery burning in its flame. */
+  /* Info area as one little scene: heart, sleep and campfire down the
+   * left; the cloud in the sky; the trail winding from the fire, sagging
+   * low under the cloud (so the adventurer's hat stays below the
+   * temperature), to the goal flag; the adventurer on it with today's
+   * steps beside them; the torch on the right, the battery in its
+   * flame. */
   int16_t w = screen.size.w;
   L->panel   = GRect(4, 3, w - 8, L->info.size.h - 7);
-  L->heart   = GPoint(132, 53);
-  L->weather = GPoint(136, 21);
-  L->torch   = GPoint(w - 18, 12);
+  L->heart   = GPoint(24, 19);
+  L->weather = GPoint(94, 22);
+  L->torch   = GPoint(w - 21, 7);
 
   JourneyGeom *j = &L->journey;
   j->camp        = GPoint(22, 67);
-  j->sleep_label = GPoint(22, 38);
-  j->trail_x0 = 34;   j->trail_x1 = 100;
-  j->mid = 44;        j->amp = 5;
-  j->period = 70;     j->low_x = 66;
-  j->walk_x0 = 46;    j->walk_x1 = 86;
+  j->sleep_label = GPoint(24, 41);
+  j->trail_x0 = 34;   j->trail_x1 = 148;
+  j->mid = 60;        j->amp = 6;
+  j->period = 100;    j->low_x = 94;
+  j->walk_x0 = 48;    j->walk_x1 = 134;
   j->ink   = THEME_INK;
   j->trail = THEME_TRAIL;
+  j->ground_bg = THEME_BG_PANEL;
 #endif
 }
 

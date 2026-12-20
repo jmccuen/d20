@@ -29,6 +29,7 @@ typedef struct {
                            trail_x1 */
   ThemeRole ink;        /* text colour: THEME_INK on a panel, */
   ThemeRole trail;      /* THEME_PAGE_* straight on the page */
+  ThemeRole ground_bg;  /* what the scene is drawn on (label halo) */
 } JourneyGeom;
 
 void journey_init(Layer *layer, int32_t step_goal);

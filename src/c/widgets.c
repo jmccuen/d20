@@ -19,14 +19,16 @@
 
 #include "widgets.h"
 #include "settings.h"
+#include "text.h"
 #include "theme.h"
 
 #define MAX_PALETTE 16
 
 #define SKY_W      60
 #define SKY_H      38
-#define TORCH_W    28
-#define TORCH_H    48
+#define TORCH_W    32
+#define TORCH_H    58
+#define TORCH_CORE_Y 22   /* centre of the flame's bright core, from the top */
 
 static GBitmap *s_banner;
 static GBitmap *s_feather;
@@ -183,41 +185,26 @@ void widgets_draw_ribbon(GContext *ctx, GRect b, int16_t doy,
                          const char *date, bool bt) {
   char buf[28];
   snprintf(buf, sizeof(buf), "Day %d \xC2\xB7 %s", doy, date);
-  GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
-
 #if defined(PBL_ROUND)
   /* No banner art on round: a pill that fits the top of the circle. */
   (void)bt;
   graphics_context_set_fill_color(ctx, theme_color(THEME_BG_PANEL));
   graphics_fill_rect(ctx, b, b.size.h / 2, GCornersAll);
-  graphics_context_set_text_color(ctx, theme_color(THEME_INK));
-  graphics_draw_text(ctx, buf, font,
-    GRect(b.origin.x, b.origin.y + b.size.h / 2 - 12, b.size.w, 22),
-    GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  text_draw(ctx, buf, TEXT_18, grect_center_point(&b), TEXT_CENTRE,
+            theme_color(THEME_INK));
 #else
   if (s_banner) draw_bitmap_at(ctx, s_banner, b.origin);
   widgets_draw_familiar(ctx, GPoint(b.origin.x + 27, b.origin.y + 15), bt, false);
   if (s_feather) {
     draw_bitmap_at(ctx, s_feather, GPoint(b.origin.x + b.size.w - 40, b.origin.y + 8));
   }
-  graphics_context_set_text_color(ctx, theme_color(THEME_BANNER_INK));
-  graphics_draw_text(ctx, buf, font,
-    GRect(b.origin.x + 38, b.origin.y + 3, b.size.w - 76, 22),
-    GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  text_draw(ctx, buf, TEXT_18,
+            GPoint(b.origin.x + b.size.w / 2, b.origin.y + b.size.h / 2),
+            TEXT_CENTRE, theme_color(THEME_BANNER_INK));
 #endif
 }
 
 /* --- Scene objects ---------------------------------------------------- */
-
-/* Text centred on (cx, cy) by its digits: Gothic bold leaves `top` blank
- * rows above digits `h` tall. */
-static void text_centred(GContext *ctx, const char *t, const char *font_key,
-                         int16_t top, int16_t h, GPoint c, GColor color) {
-  graphics_context_set_text_color(ctx, color);
-  graphics_draw_text(ctx, t, fonts_get_system_font(font_key),
-    GRect(c.x - 40, c.y - h / 2 - top, 80, h + top + 8),
-    GTextOverflowModeFill, GTextAlignmentCenter, NULL);
-}
 
 static void draw_centred(GContext *ctx, GBitmap *bmp, GPoint c) {
   GSize sz = bitmap_size(bmp);
@@ -235,11 +222,8 @@ void widgets_draw_heart(GContext *ctx, GPoint c, const char *bpm) {
   draw_centred(ctx, s_heart, c);
   /* Written in the upper body of the heart, where it is widest. Fixed
    * white on the fixed red art. */
-  bool wide = strlen(bpm) > 2;
-  text_centred(ctx, bpm,
-               wide ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_18_BOLD,
-               wide ? 4 : 5, wide ? 10 : 12,
-               GPoint(c.x, c.y - 3), GColorWhite);
+  text_draw(ctx, bpm, strlen(bpm) > 2 ? TEXT_14 : TEXT_18,
+            GPoint(c.x, c.y - 3), TEXT_CENTRE, GColorWhite);
 }
 
 void widgets_draw_weather(GContext *ctx, GPoint c, uint8_t icon, const char *temp) {
@@ -250,7 +234,7 @@ void widgets_draw_weather(GContext *ctx, GPoint c, uint8_t icon, const char *tem
    * white / grey cloud art. */
   GPoint t = GPoint(c.x, c.y - SKY_H / 2 + 21);
   if (icon == WEATHER_CLEAR) t = GPoint(c.x + 7, c.y - SKY_H / 2 + 25);
-  text_centred(ctx, temp, FONT_KEY_GOTHIC_24_BOLD, 7, 16, t, GColorBlack);
+  text_draw(ctx, temp, TEXT_24, t, TEXT_CENTRE, GColorBlack);
 }
 
 void widgets_draw_torch(GContext *ctx, GPoint top, uint8_t pct,
@@ -260,8 +244,6 @@ void widgets_draw_torch(GContext *ctx, GPoint top, uint8_t pct,
   /* The number burns in the flame: black reads on orange and yellow.
    * Once the flame is down to embers there is nothing behind it, so it
    * takes the surrounding ink instead. */
-  graphics_context_set_text_color(ctx, state <= 1 ? GColorBlack : ink);
-  graphics_draw_text(ctx, pct_text, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-    GRect(top.x - 30, top.y + 16 - 6 - 5, 60, 24),
-    GTextOverflowModeFill, GTextAlignmentCenter, NULL);
+  text_draw(ctx, pct_text, TEXT_18, GPoint(top.x, top.y + TORCH_CORE_Y),
+            TEXT_CENTRE, state <= 1 ? GColorBlack : ink);
 }

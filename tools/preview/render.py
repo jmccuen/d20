@@ -19,7 +19,9 @@ def _font(size):
         except Exception:
             continue
     return ImageFont.load_default()
-METRICS = {'G14B': (4, 10), 'G18B': (5, 12), 'G24B': (7, 16), 'G28B': (8, 19)}
+# (blank rows above the digits, digit height): Pebble's Gothic puts the
+# baseline at the nominal size, cap height 9 / 11 / 14 / 18 (see src/c/text.c).
+METRICS = {'G14B': (5, 9), 'G18B': (7, 11), 'G24B': (10, 14), 'G28B': (10, 18)}
 FONTS = {k: _font(int(h * 1.42)) for k, (t, h) in METRICS.items()}
 q = lambda v: min(3, int(v / 85 + 0.5))
 cache = {}

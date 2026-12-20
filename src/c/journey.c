@@ -15,6 +15,7 @@
  */
 
 #include "journey.h"
+#include "text.h"
 #include "theme.h"
 
 #define TRAIL_MAX       10000
@@ -23,6 +24,9 @@
 
 /* Walk frames advance every this many px of travel. */
 #define STRIDE_PX          5
+
+/* Steps label: this far from the adventurer's centre line. */
+#define LABEL_GAP         14
 
 static struct {
   Layer      *layer;
@@ -166,15 +170,6 @@ static int16_t trail_y(const JourneyGeom *g, int16_t x) {
   return g->mid + (int16_t)((int32_t)g->amp * cos_lookup(a) / TRIG_MAX_RATIO);
 }
 
-/* Text centred on c by its digits (GOTHIC_18_BOLD: 5 blank rows, then
- * 12 px digits). */
-static void label(GContext *ctx, const char *t, GPoint c, GColor color) {
-  graphics_context_set_text_color(ctx, color);
-  graphics_draw_text(ctx, t, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-    GRect(c.x - 30, c.y - 6 - 5, 60, 24),
-    GTextOverflowModeFill, GTextAlignmentCenter, NULL);
-}
-
 /* Goal flag: a pole with a pennant in the theme accent. */
 static void draw_flag(GContext *ctx, GPoint foot) {
   graphics_context_set_stroke_color(ctx, GColorBlack);
@@ -219,11 +214,13 @@ void journey_draw(GContext *ctx, const char *trail_label) {
   } else {
     snprintf(buf, sizeof(buf), "%ldh", (long)((s_j.sleep_secs + 1800) / 3600));
   }
-  label(ctx, buf, g->sleep_label, ink);
+  text_draw(ctx, buf, TEXT_18, g->sleep_label, TEXT_CENTRE, ink);
 
   /* Adventurer on the trail: walk frames while sliding (advanced by
    * distance so the feet match the ground), idle otherwise. Today's
-   * steps travel with them, just under their feet. */
+   * steps travel with them at chest height, on the side facing open
+   * trail: ahead of them for most of the walk, behind them near the
+   * flag so the label never runs into it. */
   int16_t x = g->walk_x0
             + (int16_t)((int64_t)(g->walk_x1 - g->walk_x0) * s_j.p_current / TRAIL_MAX);
   int16_t ground = trail_y(g, x) + 2;
@@ -232,7 +229,10 @@ void journey_draw(GContext *ctx, const char *trail_label) {
     frame = s_walk[(x / STRIDE_PX) % 3];
   }
   draw_bottom_centred(ctx, frame, x, ground);
-  label(ctx, trail_label, GPoint(x, ground + 9), ink);
+  bool ahead = (x - g->walk_x0) * 3 < (g->walk_x1 - g->walk_x0) * 2;
+  GPoint at = GPoint(ahead ? x + LABEL_GAP : x - LABEL_GAP, ground - 15);
+  text_draw_halo(ctx, trail_label, TEXT_18, at, ahead ? TEXT_LEFT : TEXT_RIGHT,
+                 ink, theme_color(g->ground_bg));
 
   if (s_j.sleeping) {
     graphics_context_set_text_color(ctx, ink);
