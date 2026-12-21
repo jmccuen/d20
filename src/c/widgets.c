@@ -1,12 +1,12 @@
 /*
- * widgets.c — ribbon (heart + date + familiar on the banner), the
- * familiar and heart on their own (round layout), and the cloud.
+ * widgets.c — ribbon (quill + date + familiar on the banner), the
+ * familiar on its own (round layout), the heart and the cloud.
  *
  * Every number is written inside its object: the BPM in the heart, the
  * temperature on the cloud.
  *
- * Bitmap ownership lives here: widgets_init loads the banner, heart and
- * sky sheet; widgets_apply_theme loads the chosen familiar and
+ * Bitmap ownership lives here: widgets_init loads the banner, quill,
+ * heart and sky sheet; widgets_apply_theme loads the chosen familiar and
  * recolours the palettised bitmaps; widgets_deinit releases everything.
  *
  * Recolouring: the banner and familiar are palettised bitmaps, so a
@@ -22,11 +22,12 @@
 
 #define MAX_PALETTE 16
 
-#define SKY_W      60
-#define SKY_H      38
+#define SKY_W      47
+#define SKY_H      30
 
 static GBitmap *s_banner;
 static GBitmap *s_familiar;
+static GBitmap *s_feather;
 static GBitmap *s_heart;
 static GBitmap *s_weather_sheet;
 static GBitmap *s_weather[WEATHER_COUNT];
@@ -119,8 +120,9 @@ void widgets_init(void) {
     if (!pal) s_banner_n = 0;
     for (int i = 0; i < s_banner_n; i++) s_banner_orig[i] = pal[i];
   }
+  s_feather = load(RESOURCE_ID_IMAGE_FEATHER, "feather");
 #endif
-  s_heart = load(RESOURCE_ID_IMAGE_HEART, "heart");
+  s_heart = load(RESOURCE_ID_IMAGE_HEART_LG, "heart");
   load_strip(RESOURCE_ID_IMAGE_SKY, &s_weather_sheet, s_weather,
              WEATHER_COUNT, SKY_W, SKY_H);
 }
@@ -138,6 +140,7 @@ void widgets_apply_theme(uint8_t familiar) {
 void widgets_deinit(void) {
   free_strip(&s_weather_sheet, s_weather, WEATHER_COUNT);
   if (s_heart)    { gbitmap_destroy(s_heart);    s_heart    = NULL; }
+  if (s_feather)  { gbitmap_destroy(s_feather);  s_feather  = NULL; }
   if (s_familiar) { gbitmap_destroy(s_familiar); s_familiar = NULL; }
   if (s_banner)   { gbitmap_destroy(s_banner);   s_banner   = NULL; }
 }
@@ -168,40 +171,33 @@ void widgets_draw_familiar(GContext *ctx, GPoint c, bool bt, bool on_page) {
   draw_bitmap_at(ctx, s_familiar, GPoint(c.x - sz.w / 2, c.y - sz.h / 2));
 }
 
-/* The fullest date that fits: "Wed 27 May · Day 147", then without
- * "Day", then the weekday and date alone. */
-static void fit_date(char *buf, size_t n, const char *wday, const char *date,
-                     int16_t doy, int16_t avail) {
-  snprintf(buf, n, "%s %s \xC2\xB7 Day %d", wday, date, doy);
-  if (text_width(buf, TEXT_18) <= avail) return;
-  snprintf(buf, n, "%s %s \xC2\xB7 %d", wday, date, doy);
-  if (text_width(buf, TEXT_18) <= avail) return;
-  snprintf(buf, n, "%s %s", wday, date);
-}
-
 void widgets_draw_ribbon(GContext *ctx, GRect b, int16_t doy, const char *wday,
-                         const char *date, bool bt, const char *bpm) {
+                         const char *date, bool bt) {
+  /* "Day 147 · Wed 27 May", a size down if the big one does not fit. */
   char buf[32];
+  snprintf(buf, sizeof(buf), "Day %d \xC2\xB7 %s %s", doy, wday, date);
 #if defined(PBL_ROUND)
   /* No banner art on round: a pill that fits the top of the circle. The
-   * heart and familiar sit beside the dice instead. */
-  (void)bt; (void)bpm;
-  fit_date(buf, sizeof(buf), wday, date, doy, b.size.w - 14);
+   * familiar sits beside the dice instead. */
+  (void)bt;
+  int16_t avail = b.size.w - 12;
+  GPoint mid = grect_center_point(&b);
+  GColor ink = theme_color(THEME_INK);
   graphics_context_set_fill_color(ctx, theme_color(THEME_BG_PANEL));
   graphics_fill_rect(ctx, b, b.size.h / 2, GCornersAll);
-  text_draw(ctx, buf, TEXT_18, grect_center_point(&b), TEXT_CENTRE,
-            theme_color(THEME_INK));
 #else
-  /* Heart on the left end of the banner, familiar on the right, the date
+  /* Quill on the left end of the banner, familiar on the right, the date
    * centred between them. */
   if (s_banner) draw_bitmap_at(ctx, s_banner, b.origin);
-  int16_t left = b.origin.x + 34, right = b.origin.x + b.size.w - 33;
-  widgets_draw_heart(ctx, GPoint(b.origin.x + 21, b.origin.y + 14), bpm);
-  widgets_draw_familiar(ctx, GPoint(b.origin.x + b.size.w - 23, b.origin.y + 15), bt, false);
-  fit_date(buf, sizeof(buf), wday, date, doy, right - left);
-  text_draw(ctx, buf, TEXT_18, GPoint((left + right) / 2, b.origin.y + b.size.h / 2),
-            TEXT_CENTRE, theme_color(THEME_BANNER_INK));
+  if (s_feather) draw_bitmap_at(ctx, s_feather, GPoint(b.origin.x + 12, b.origin.y + 6));
+  widgets_draw_familiar(ctx, GPoint(b.origin.x + b.size.w - 22, b.origin.y + 15), bt, false);
+  int16_t left = b.origin.x + 33, right = b.origin.x + b.size.w - 31;
+  int16_t avail = right - left;
+  GPoint mid = GPoint((left + right) / 2, b.origin.y + b.size.h / 2);
+  GColor ink = theme_color(THEME_BANNER_INK);
 #endif
+  TextSize size = text_width(buf, TEXT_18) <= avail ? TEXT_18 : TEXT_14;
+  text_draw(ctx, buf, size, mid, TEXT_CENTRE, ink);
 }
 
 /* --- Scene objects ---------------------------------------------------- */
@@ -216,18 +212,18 @@ void widgets_draw_heart(GContext *ctx, GPoint c, const char *bpm) {
   /* Written in the upper body of the heart, where it is widest. Fixed
    * white on the fixed red art. */
   text_draw(ctx, bpm, strlen(bpm) > 2 ? TEXT_14 : TEXT_18,
-            GPoint(c.x, c.y - 2), TEXT_CENTRE, GColorWhite);
+            GPoint(c.x, c.y - 3), TEXT_CENTRE, GColorWhite);
 }
 
 void widgets_draw_weather(GContext *ctx, GPoint c, uint8_t icon, const char *temp) {
   if (icon >= WEATHER_COUNT) icon = WEATHER_CLOUDY;
   draw_centred(ctx, s_weather[icon], c);
   /* Centred on the whole cloud as the eye reads it, puffs included
-   * (rows ~1..29 of the frame, so row 17), not on the flat lower body:
+   * (rows ~1..22 of the frame, so row 13), not on the flat lower body:
    * measured on a watch, body-centred digits look low and touch the
-   * shadow line. The clear sky's wisp sits 4 px lower and 7 px right.
+   * shadow line. The clear sky's wisp sits 3 px lower and 6 px right.
    * Fixed black on the fixed white / grey cloud art. */
-  GPoint t = GPoint(c.x, c.y - SKY_H / 2 + 17);
-  if (icon == WEATHER_CLEAR) t = GPoint(c.x + 7, c.y - SKY_H / 2 + 21);
-  text_draw(ctx, temp, TEXT_24, t, TEXT_CENTRE, GColorBlack);
+  GPoint t = GPoint(c.x, c.y - SKY_H / 2 + 13);
+  if (icon == WEATHER_CLEAR) t = GPoint(c.x + 6, c.y - SKY_H / 2 + 16);
+  text_draw(ctx, temp, TEXT_18, t, TEXT_CENTRE, GColorBlack);
 }

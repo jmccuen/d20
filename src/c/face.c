@@ -13,6 +13,9 @@
  *   - Minute change -> TUMBLE_SHAKE on whichever minute die changed
  *   - Tap / shake   -> physics_throw: all three dice thrown across the tray
  *                      (if "roll on shake" is on)
+ *   - Triple tap    -> a free D20 roll: one big D20 alone in the tray rolls
+ *                      a random 1..20, holds, then the dice are thrown back
+ *                      to the time
  *   - Auto roll     -> a throw instead of the tumbles, every hour or every
  *                      minute, per the AUTO_ROLL setting
  *   - journey.c owns its own walk animation for step/sleep updates.
@@ -69,13 +72,15 @@ typedef struct {
 
   GPoint  hour_c, tens_c, ones_c;   /* stage coordinates */
   int16_t hour_r, hour24_r, minute_r;
+  GPoint  spot_c;          /* the free-roll D20, alone in the tray */
+  int16_t spot_r;
 
   /* Info-layer coordinates. */
   GRect   panel;           /* backing plate for the whole info area */
   GPoint  weather;         /* centre of the cloud frame */
   JourneyGeom journey;
-  GPoint  heart;           /* round only: heart and familiar beside the */
-  GPoint  familiar;        /* tray (on rectangular they are on the banner) */
+  GPoint  heart;           /* centre */
+  GPoint  familiar;        /* round only: on rectangular it is on the banner */
 } Layout;
 
 static Layout s_lay;
@@ -84,14 +89,15 @@ static void layout_build(GRect screen) {
   Layout *L = &s_lay;
   memset(L, 0, sizeof(*L));
 #if defined(PBL_ROUND)
-  /* Round: date pill at the top, round tray in the middle, the cloud on
-   * the upper left, heart and familiar either side of the tray, the
-   * journey along the bottom chord. Built for 260 x 260 and scaled from
-   * the screen size. */
+  /* Round: date pill at the top, round tray in the middle, and the
+   * journey curving around the tray: the camp on the left, the route
+   * running down and around the bottom of the screen, the flag on the
+   * right. Cloud and heart above the camp, the familiar above the flag.
+   * Built for 260 x 260 and scaled from the screen size. */
   int16_t S = screen.size.w;
   #define R(v) ((int16_t)((v) * S / 260))
-  L->ribbon = GRect(R(60), R(20), R(140), R(26));
-  L->stage  = GRect(R(60), R(50), R(140), R(140));
+  L->ribbon = GRect(R(60), R(16), R(140), R(24));
+  L->stage  = GRect(R(60), R(44), R(140), R(140));
   L->info   = screen;
   L->felt   = GRect(0, 0, R(140), R(140));
   L->round_tray = true;
@@ -103,22 +109,31 @@ static void layout_build(GRect screen) {
   L->tens_c = GPoint(R(98), R(47));
   L->ones_c = GPoint(R(105), R(94));
 
+  L->spot_c = GPoint(R(70), R(70));
+  L->spot_r = R(56);
+
   /* No plates: they get cut by the bezel. Everything sits straight on
    * the page in the page ink; only the date keeps its pill. */
-  L->weather  = GPoint(R(50), R(70));
-  L->heart    = GPoint(R(29), R(124));
-  L->familiar = GPoint(R(231), R(124));
+  L->weather  = GPoint(R(50), R(64));
+  L->heart    = GPoint(R(30), R(102));
+  L->familiar = GPoint(R(214), R(70));
 
-  /* The journey along the bottom chord. The torch is carried low so its
-   * flame clears the tray; the adventurer stops short of the flag. */
+  /* The route: a clean arc of radius 110 about the screen centre (the
+   * bezel's own curve; a wandering route fights it), from the camp left
+   * this morning (152 degrees) under the tray towards tonight's camp on
+   * the right. The flag's pole stands at the fire's left edge with the
+   * banner at flame height, the only place it clears both the tray and
+   * the bezel; the adventurer stops short of it. */
   JourneyGeom *j = &L->journey;
-  j->camp     = GPoint(R(82), R(236));
-  j->trail_x0 = R(100);  j->trail_x1 = R(172);
-  j->mid = R(237);       j->amp = R(2);
-  j->period = R(60);     j->low_x = R(136);
-  j->flag_top = R(206);
-  j->walk_x0 = R(110);   j->walk_x1 = R(140);
-  j->torch_dx = R(12);   j->torch_lift = R(5);
+  j->arc    = true;
+  j->arc_c  = GPoint(S / 2, S / 2);
+  j->arc_r  = R(110);    j->arc_amp = 0;      j->arc_waves = 1;
+  j->arc_a0 = 152;       j->arc_a1 = 50;
+  j->camp   = GPoint(R(32), R(174));
+  j->fire   = GPoint(R(216), R(198));
+  j->walk_t0 = 1150;     j->walk_t1 = 7400;
+  j->flag_dx = -R(15);   j->flag_rise = R(10);
+  j->flag_dir = -1;      j->flag_small = true;
   j->glow_clip   = screen;
   j->glow_hole_c = GPoint(L->stage.origin.x + R(70), L->stage.origin.y + R(70));
   j->glow_hole_r = R(70);
@@ -128,38 +143,41 @@ static void layout_build(GRect screen) {
   #undef R
 #else
   /* Rectangular, 200 x 228:
-   *   0  - 28   ribbon: heart, date, familiar
-   *   28 - 156  dice stage (tray + all three dice)
-   *   156 - 228 info: the journey scene on one panel. */
+   *   0  - 28   ribbon: quill, date, familiar
+   *   28 - 148  dice stage (tray + all three dice)
+   *   148 - 228 info: the journey scene on one panel. */
   L->ribbon = GRect(0, 0, screen.size.w, 28);
-  L->stage  = GRect(0, 28, screen.size.w, 128);
-  L->info   = GRect(0, 156, screen.size.w, screen.size.h - 156);
+  L->stage  = GRect(0, 28, screen.size.w, 120);
+  L->info   = GRect(0, 148, screen.size.w, screen.size.h - 148);
   L->tray_frame = 6;
-  L->felt   = GRect(6, 6, screen.size.w - 12, 128 - 12);
-  L->hour_r = 46;  L->hour24_r = 50;  L->minute_r = 27;
-  L->hour_c = GPoint(62, 62);
+  L->felt   = GRect(6, 6, screen.size.w - 12, 120 - 12);
+  L->hour_r = 46;  L->hour24_r = 50;  L->minute_r = 26;
+  L->hour_c = GPoint(62, 60);
   /* Minute dice staggered (tens a little left, ones a little right) so
    * the pair reads as one number rather than a column. */
-  L->tens_c = GPoint(143, 37);
-  L->ones_c = GPoint(157, 90);
+  L->tens_c = GPoint(143, 34);
+  L->ones_c = GPoint(157, 85);
+  L->spot_c = GPoint(screen.size.w / 2, 60);
+  L->spot_r = 52;
 
-  /* The info area as one scene, every number inside its object: sleep
-   * in the campfire on the left, the adventurer walking the trail with
-   * the battery in their torch, the steps on the goal flag, the weather
-   * on the cloud above the flag. The adventurer stops short of the
-   * flag, and the torch flame stays clear of the cloud. */
+  /* The info area as one scene, every number inside its object. Left:
+   * the heart, and under it the camp left this morning, sleep in its
+   * smoke. Middle: the weather on the cloud over a winding trail, which
+   * dips under it. Right: tonight's camp, the battery in its fire, and
+   * the goal flag planted in it with the steps on its banner. */
   int16_t w = screen.size.w;
   L->panel   = GRect(4, 3, w - 8, L->info.size.h - 7);
-  L->weather = GPoint(164, 20);
+  L->heart   = GPoint(23, 19);
+  L->weather = GPoint(102, 18);
 
   JourneyGeom *j = &L->journey;
-  j->camp     = GPoint(23, 66);
-  j->trail_x0 = 42;   j->trail_x1 = 148;
-  j->mid = 60;        j->amp = 3;
-  j->period = 110;    j->low_x = 95;
-  j->flag_top = 39;
-  j->walk_x0 = 54;    j->walk_x1 = 104;
-  j->torch_dx = 11;   j->torch_lift = 12;
+  j->camp     = GPoint(34, 75);
+  j->fire     = GPoint(168, 75);
+  j->trail_x0 = 54;   j->trail_x1 = 150;
+  j->mid = 66;        j->amp = 6;
+  j->period = 64;     j->low_x = 102;
+  j->walk_t0 = 1300;  j->walk_t1 = 8300;
+  j->flag_dx = 13;    j->flag_rise = 62;  j->flag_dir = -1;
   j->glow_clip = GRect(L->panel.origin.x + 1, L->panel.origin.y + 1,
                        L->panel.size.w - 2, L->panel.size.h - 2);
   j->ink   = THEME_INK;
@@ -182,6 +200,17 @@ static Die s_ones_die;
 static TumbleHandle s_hour_tumble;
 static TumbleHandle s_tens_tumble;
 static TumbleHandle s_ones_tumble;
+
+/* The free D20 roll (triple tap): while s_spot is set the tray shows
+ * only s_spot_die, and the clock leaves the time dice alone. */
+#define TRIPLE_TAP_MS   1500   /* three taps within this */
+#define SPOT_SHOW_MS    4200   /* the roll (1.4 s) plus the hold */
+static bool         s_spot;
+static Die          s_spot_die;
+static TumbleHandle s_spot_tumble;
+static AppTimer    *s_spot_timer;
+static uint32_t     s_tap_first_ms;
+static uint8_t      s_tap_count;
 
 /* False during the initial state push from main.c so the dice snap into
  * their first values without an animation. Flipped to true at the end of
@@ -285,6 +314,12 @@ static void dice_stage_update(Layer *layer, GContext *ctx) {
     graphics_fill_rect(ctx, f, 4, GCornersAll);
   }
 
+  if (s_spot) {
+    die_draw_shadow(ctx, &s_spot_die);
+    die_draw(ctx, &s_spot_die);
+    return;
+  }
+
   /* All shadows first so no shadow lands on another die. Then the dice,
    * tens before ones: the ones die can overlap the tens die. */
   die_draw_shadow(ctx, &s_hour_die);
@@ -301,11 +336,9 @@ static void format_bpm(char *buf, size_t n) {
 }
 
 static void ribbon_update(Layer *layer, GContext *ctx) {
-  char hr[8];
-  format_bpm(hr, sizeof(hr));
   graphics_context_set_antialiased(ctx, true);
   widgets_draw_ribbon(ctx, layer_get_bounds(layer), s_state.day_of_year,
-                      s_state.weekday, s_state.date_str, s_state.bluetooth, hr);
+                      s_state.weekday, s_state.date_str, s_state.bluetooth);
 }
 
 static void plate(GContext *ctx, GRect r) {
@@ -323,15 +356,15 @@ static void info_update(Layer *layer, GContext *ctx) {
   format_temp(temp, sizeof(temp));
   format_trail(trail, sizeof(trail));
 
-  /* Torchlight first, then the sky, then the ground scene. */
+  /* Firelight first, then the sky, then the ground scene. */
   journey_draw_glow(ctx);
   widgets_draw_weather(ctx, s_lay.weather, s_state.weather_icon, temp);
   journey_draw(ctx, trail);
 
-#if defined(PBL_ROUND)
   char hr[8];
   format_bpm(hr, sizeof(hr));
   widgets_draw_heart(ctx, s_lay.heart, hr);
+#if defined(PBL_ROUND)
   widgets_draw_familiar(ctx, s_lay.familiar, s_state.bluetooth, true);
 #endif
 }
@@ -346,13 +379,21 @@ static int16_t hour_value(const struct tm *tt) {
   return (int16_t)(h == 0 ? 12 : h);
 }
 
-/* (Re)creates the hour die as a D12 or D20 to match the hour mode. */
+/* D20 relabelled 0..23 for 24-hour time; for 12-hour time a D12, or a
+ * plain D20 showing 1..12 if the user asked for one. */
+static DieType hour_die_type(void) {
+  if (settings_use_24h()) return DIE_HOUR24;
+  return settings_get()->always_d20 ? DIE_D20 : DIE_HOUR;
+}
+
+/* (Re)creates the hour die to match the hour mode and die choice. */
 static void setup_hour_die(void) {
   time_t now = time(NULL);
   struct tm *tt = localtime(&now);
+  DieType type = hour_die_type();
   s_use24 = settings_use_24h();
-  die_init(&s_hour_die, s_use24 ? DIE_HOUR24 : DIE_HOUR, s_lay.hour_c,
-           s_use24 ? s_lay.hour24_r : s_lay.hour_r, hour_value(tt));
+  die_init(&s_hour_die, type, s_lay.hour_c,
+           type == DIE_HOUR ? s_lay.hour_r : s_lay.hour24_r, hour_value(tt));
 }
 
 /* --- Settings ----------------------------------------------------------- */
@@ -362,7 +403,7 @@ static void apply_settings(void) {
   theme_set(s->theme, s->dice_style);
   widgets_apply_theme(s->familiar);
   journey_set_goal(s->step_goal);
-  if (settings_use_24h() != s_use24 && !physics_is_active()) {
+  if (hour_die_type() != s_hour_die.type && !physics_is_active()) {
     tumble_cancel(&s_hour_tumble);
     setup_hour_die();
   }
@@ -419,6 +460,7 @@ void face_init(Window *window) {
   tumble_init(&s_hour_tumble, &s_hour_die, s_dice_layer);
   tumble_init(&s_tens_tumble, &s_tens_die, s_dice_layer);
   tumble_init(&s_ones_tumble, &s_ones_die, s_dice_layer);
+  tumble_init(&s_spot_tumble, &s_spot_die, s_dice_layer);
 
   physics_init(s_dice_layer, &s_hour_die, &s_tens_die, &s_ones_die,
                s_lay.felt, s_lay.round_tray);
@@ -444,6 +486,11 @@ void face_deinit(void) {
     s_debug_timer = NULL;
   }
 #endif
+  if (s_spot_timer) {
+    app_timer_cancel(s_spot_timer);
+    s_spot_timer = NULL;
+  }
+  tumble_cancel(&s_spot_tumble);
   journey_deinit();
   widgets_deinit();
   physics_deinit();
@@ -492,7 +539,7 @@ static void throw_dice(const struct tm *tt) {
 
 /* Whether this tick gets a throw instead of the in-place tumbles. */
 static bool auto_throw(const struct tm *tt, TimeUnits units_changed) {
-  if (!s_warm || physics_is_active()) return false;
+  if (!s_warm || s_spot || physics_is_active()) return false;
   bool changed = s_hour_die.value != hour_value(tt) ||
                  s_tens_die.value != tt->tm_min / 10 ||
                  s_ones_die.value != tt->tm_min % 10;
@@ -513,7 +560,7 @@ void face_on_tick(struct tm *tt, TimeUnits units_changed) {
    * moved meanwhile (at most one minute stale). */
   if (auto_throw(tt, units_changed)) {
     throw_dice(tt);
-  } else if (!physics_is_active()) {
+  } else if (!physics_is_active() && !s_spot) {
     update_die(&s_hour_die, &s_hour_tumble, TUMBLE_QUICK, hour_value(tt));
     update_die(&s_tens_die, &s_tens_tumble, TUMBLE_SHAKE, new_minute / 10);
     update_die(&s_ones_die, &s_ones_tumble, TUMBLE_SHAKE, new_minute % 10);
@@ -521,7 +568,9 @@ void face_on_tick(struct tm *tt, TimeUnits units_changed) {
 
   if ((units_changed & DAY_UNIT) || s_state.date_str[0] == '\0') {
     s_state.day_of_year = tt->tm_yday + 1;
-    strftime(s_state.date_str, sizeof(s_state.date_str), "%d %b", tt);
+    char mon[8];
+    strftime(mon, sizeof(mon), "%b", tt);
+    snprintf(s_state.date_str, sizeof(s_state.date_str), "%d %s", tt->tm_mday, mon);
     strftime(s_state.weekday, sizeof(s_state.weekday), "%a", tt);
     layer_mark_dirty(s_ribbon_layer);
   }
@@ -542,7 +591,6 @@ void face_on_health(HealthEventType event) {
     case HealthEventHeartRateUpdate:
       s_state.heart_rate =
         (int16_t)health_service_peek_current_value(HealthMetricHeartRateBPM);
-      layer_mark_dirty(s_ribbon_layer);
       layer_mark_dirty(s_info_layer);
       break;
     case HealthEventSleepUpdate: {
@@ -560,8 +608,53 @@ void face_on_health(HealthEventType event) {
 }
 #endif
 
+/* --- Free D20 roll ------------------------------------------------------ */
+
+/* The result has been on show long enough: back to the time, with a
+ * throw. */
+static void spot_done(void *context) {
+  (void)context;
+  s_spot_timer = NULL;
+  tumble_cancel(&s_spot_tumble);
+  s_spot = false;
+  time_t now = time(NULL);
+  throw_dice(localtime(&now));
+}
+
+static void spot_start(void) {
+  physics_cancel();
+  tumble_cancel(&s_hour_tumble);
+  tumble_cancel(&s_tens_tumble);
+  tumble_cancel(&s_ones_tumble);
+
+  /* Start on a different face so the die always has somewhere to roll. */
+  int16_t result = (int16_t)(1 + rand() % 20);
+  int16_t from   = (int16_t)(1 + (result + 9) % 20);
+  die_init(&s_spot_die, DIE_D20, s_lay.spot_c, s_lay.spot_r, from);
+  s_spot = true;
+  tumble_start(&s_spot_tumble, TUMBLE_ROLL, result);
+  s_spot_timer = app_timer_register(SPOT_SHOW_MS, spot_done, NULL);
+}
+
 void face_on_tap(AccelAxisType axis, int32_t direction) {
-  if (!s_warm) return;
+  if (!s_warm || s_spot) return;
+
+  /* Three taps in quick succession roll a free D20, whatever the first
+   * tap started. */
+  time_t sec;
+  uint16_t ms;
+  time_ms(&sec, &ms);
+  uint32_t now_ms = (uint32_t)sec * 1000 + ms;
+  if (s_tap_count == 0 || now_ms - s_tap_first_ms > TRIPLE_TAP_MS) {
+    s_tap_first_ms = now_ms;
+    s_tap_count = 0;
+  }
+  if (++s_tap_count >= 3) {
+    s_tap_count = 0;
+    spot_start();
+    return;
+  }
+
   if (!settings_get()->roll_on_shake) return;
   if (physics_is_active()) return;  /* let an in-flight throw finish */
 

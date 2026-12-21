@@ -102,7 +102,7 @@ static void model_for(DieType type, Model *m) {
     m->verts = d12_verts;  m->n_verts = 20;
     m->faces = d12_faces;  m->n_faces = 12;
     m->inradius = D12_FACE_INRADIUS;
-  } else if (type == DIE_HOUR24) {
+  } else if (type == DIE_HOUR24 || type == DIE_D20) {
     m->verts = d20_verts;  m->n_verts = 12;
     m->faces = d20_faces;  m->n_faces = 20;
     m->inradius = D20_FACE_INRADIUS;
@@ -123,13 +123,14 @@ static int16_t label_offset(DieType type, int16_t value) {
 }
 
 static int16_t face_label(DieType type, int16_t value, const DFace *f) {
+  if (type == DIE_D20) return f->value + 1;   /* faces 0..19 read 1..20 */
   if (type != DIE_HOUR24) return f->value;
   return (int16_t)((f->value + label_offset(type, value)) % 24);
 }
 
 static const DFace *face_for_value(DieType type, const Model *m,
                                    int16_t value) {
-  int16_t base = value - label_offset(type, value);
+  int16_t base = type == DIE_D20 ? value - 1 : value - label_offset(type, value);
   for (int f = 0; f < m->n_faces; f++) {
     if (m->faces[f].value == base) return &m->faces[f];
   }

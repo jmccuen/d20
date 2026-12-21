@@ -121,6 +121,7 @@ typedef struct AppTimer AppTimer;
 typedef void (*AppTimerCallback)(void *);
 AppTimer *app_timer_register(uint32_t ms, AppTimerCallback cb, void *data);
 void app_timer_cancel(AppTimer *t);
+uint16_t time_ms(time_t *t_utc, uint16_t *out_ms);
 
 typedef enum { SECOND_UNIT = 1, MINUTE_UNIT = 2, HOUR_UNIT = 4, DAY_UNIT = 8 } TimeUnits;
 typedef struct { uint8_t charge_percent; bool is_charging, is_plugged; } BatteryChargeState;
@@ -142,7 +143,7 @@ typedef struct DictionaryIterator DictionaryIterator;
 Tuple *dict_find(const DictionaryIterator *it, uint32_t key);
 enum { MESSAGE_KEY_THEME = 1, MESSAGE_KEY_DICE_STYLE, MESSAGE_KEY_TEMP_UNIT, MESSAGE_KEY_DISTANCE_UNIT,
        MESSAGE_KEY_FAMILIAR, MESSAGE_KEY_STEP_GOAL, MESSAGE_KEY_HOUR_MODE, MESSAGE_KEY_WEATHER_TEMP,
-       MESSAGE_KEY_WEATHER_CODE, MESSAGE_KEY_AUTO_ROLL, MESSAGE_KEY_ROLL_ON_SHAKE };
+       MESSAGE_KEY_WEATHER_CODE, MESSAGE_KEY_AUTO_ROLL, MESSAGE_KEY_ROLL_ON_SHAKE, MESSAGE_KEY_ALWAYS_D20 };
 bool clock_is_24h_style(void);
 
 bool persist_exists(uint32_t key);

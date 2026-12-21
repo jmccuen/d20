@@ -2,18 +2,20 @@
 gen_icons.py — build the info-area sprites.
 
 Writes into resources/:
-  scene/heart.png                    28x25 heart for the banner; the BPM is
-                                     written inside
-  scene/sky.png                      6 frames of 60x38: a cloud big enough
+  scene/heart_lg.png                 34x30 heart; the BPM is written inside
+  scene/sky.png                      6 frames of 47x30: a cloud big enough
                                      to carry the temperature, dressed for
                                      the weather (clear, partly, cloudy,
                                      rain, snow, storm)
-  scene/torch.png                    5 frames of 26x46: the torch the
-                                     adventurer carries, one flame per 20%
-                                     of battery; the number sits in its core
-  scene/campfire.png                 36x40 campfire; last night's sleep is
-                                     written in the flame
+  scene/campfire.png                 34x44 burnt-out campfire (the camp left
+                                     this morning); last night's sleep is
+                                     written in its smoke
+  scene/bonfire.png                  5 frames of 36x40: the lit campfire at
+                                     the end of the trail, one flame per 20%
+                                     of battery; the percentage is written
+                                     in the flame
   scene/mage_*.png                   the original mage art, scaled 2x
+                                     (nearest neighbour)
 
 Icons are rasterised from simple shapes: a pixel is inside or outside,
 inside pixels touching the outside get the outline colour. Every colour
@@ -72,7 +74,7 @@ TAN, LTAN, DTAN = rgb(0xFFAA55), rgb(0xFFFFAA), rgb(0xAA5500)
 CREAM = rgb(0xFFFFFF)
 
 
-def heart_lg(w, h):
+def heart_lg(w=34, h=30):
     sx, sy = w / 16, h / 14
 
     def inside(x, y):
@@ -86,15 +88,18 @@ def heart_lg(w, h):
         return abs(x - 8) <= 7.6 * (13.8 - y) / 8.6
 
     def shade(x, y):
-        if (x - w * 0.16) ** 2 + (y - h * 0.16) ** 2 < 1.5:   # highlight, clear of the number
+        if (x - 6.5) ** 2 + (y - 5.5) ** 2 < 4:   # highlight, clear of the number
             return PINK
-        if y > h * 0.57 and x > w * 0.56 and (x - w / 2) + (y - h / 2) > w * 0.24:
+        if y > 17 and x > 19 and (x - 17) + (y - 15) > 8:
             return DRED
         return None
     return raster(w, h, inside, RED, shade=shade)
 
 
-SKY_W, SKY_H = 60, 38
+# The sky is designed on a 60x38 grid and drawn at SKY_S of that, small
+# enough to sit above the goal flag without crowding it.
+SKY_S = 0.78
+SKY_W, SKY_H = 47, 30
 
 
 def big_cloud_inside(ox=0, oy=0, sx=1.0):
@@ -102,6 +107,7 @@ def big_cloud_inside(ox=0, oy=0, sx=1.0):
     puffs = [(15, 13, 8), (30, 9, 10), (45, 13, 8)]
 
     def inside(x, y):
+        x, y = x / SKY_S, y / SKY_S
         x, y = (x - ox - 30) / sx + 30, y - oy
         if 5 <= x <= 55 and 13 <= y <= 29:
             # rounded ends
@@ -116,25 +122,29 @@ def big_cloud_inside(ox=0, oy=0, sx=1.0):
 
 def big_cloud(fill=W, shadow=LGRAY, ox=0, oy=0, sx=1.0):
     return raster(SKY_W, SKY_H, big_cloud_inside(ox, oy, sx), fill,
-                  shade=lambda x, y: shadow if y >= oy + 27 else None)
+                  shade=lambda x, y: shadow if y >= (oy + 27.4) * SKY_S else None)
 
 
 def big_sun(cx, cy, r, rays=True):
+    cx, cy, r = cx * SKY_S, cy * SKY_S, r * SKY_S
     im = Image.new("RGBA", (SKY_W, SKY_H), CLEAR)
     if rays:
         for k in range(12):
             a = k * math.pi / 6
-            for t in range(int(r + 2), int(r + 6)):
+            for t in range(int(r + 2), int(r + 5)):
                 x, y = cx + math.cos(a) * t, cy + math.sin(a) * t
                 if 0 <= x < SKY_W and 0 <= y < SKY_H:
                     im.putpixel((int(x), int(y)), ORA)
     im.alpha_composite(raster(SKY_W, SKY_H,
-        lambda x, y: (x - cx) ** 2 + (y - cy) ** 2 <= r * r, YEL, outline=DORA,
-        shade=lambda x, y: W if (x - cx + r / 2.5) ** 2 + (y - cy + r / 2.5) ** 2 < r / 1.5 else None))
+        lambda x, y: (x - cx) ** 2 + (y - cy) ** 2 <= r * r, YEL, outline=DORA))
     return im
 
 
 def sky_frames():
+    def put(f, x, y, c):
+        if 0 <= x < SKY_W and 0 <= y < SKY_H:
+            f.putpixel((x, y), c)
+
     frames = []
     f = big_sun(17, 14, 9)                                  # clear: big sun,
     f.alpha_composite(big_cloud(oy=4, ox=7, sx=0.78))       # small wisp
@@ -146,27 +156,24 @@ def sky_frames():
     f.alpha_composite(big_cloud(oy=1))
     frames.append(f)
     f = big_cloud(oy=-1)                                    # rain
-    for x, y in ((12, 31), (22, 33), (32, 31), (42, 33), (50, 31)):
+    for x, y in ((9, 24), (17, 26), (25, 24), (33, 26), (40, 24)):
         for d in range(4):
-            if y + d < SKY_H:
-                f.putpixel((x - d // 2, y + d), BLUE)
-                if x - d // 2 + 1 < SKY_W:
-                    f.putpixel((x - d // 2 + 1, y + d), LBLUE)
+            put(f, x - d // 2, y + d, BLUE)
+            put(f, x - d // 2 + 1, y + d, LBLUE)
     frames.append(f)
     f = big_cloud(oy=-1)                                    # snow
-    for x, y in ((13, 33), (26, 35), (38, 33), (50, 35)):
+    for x, y in ((10, 26), (20, 27), (30, 26), (39, 27)):
         for d in range(-2, 3):
-            for px, py in ((x + d, y), (x, y + d), (x + d, y + d), (x + d, y - d)):
-                if 0 <= py < SKY_H:
-                    f.putpixel((px, py), BLUE if abs(d) == 2 else LBLUE)
+            for px, py in ((x + d, y), (x, y + d)):
+                put(f, px, py, BLUE if abs(d) == 2 else LBLUE)
     frames.append(f)
     f = big_cloud(fill=LGRAY, shadow=DGRAY, oy=-1)          # storm
-    bolt = [(30, 29), (29, 30), (28, 31), (27, 32), (28, 32), (29, 32), (30, 32),
-            (29, 33), (28, 34), (27, 35), (26, 36)]
+    bolt = [(24, 22), (23, 23), (22, 24), (21, 25), (22, 25), (23, 25), (24, 25),
+            (23, 26), (22, 27), (21, 28), (20, 29)]
     for x, y in bolt:
         for dx in (0, 1):
-            f.putpixel((x + dx, y), YEL)
-        f.putpixel((x - 1, y), DORA)
+            put(f, x + dx, y, YEL)
+        put(f, x - 1, y, DORA)
     frames.append(f)
     sheet = Image.new("RGBA", (SKY_W * len(frames), SKY_H), CLEAR)
     for i, fr in enumerate(frames):
@@ -207,91 +214,79 @@ def layered_flame(w, h, tip, base, half_w, layers, cx, lean=2.0):
     return im
 
 
-# The torch the adventurer carries: one look per 20% of battery, each
-# with a flame body big enough to carry the number.
-TW, TH = 26, 46
-TORCH_BASE = 31          # flame base row; the cup starts just under it
-TORCH_STATES = [  # (tip, half width, layers, sparks, smoke)
-    (0,  12.5, [(0, 1, DORA, DRED), (0.14, .84, ORA, ORA), (0.28, .70, YEL, YEL),
-                (0.40, .58, WHITE_HOT, PALE)], True, False),          # 80-100
-    (3,  12.0, [(0, 1, DORA, DRED), (0.16, .82, ORA, ORA), (0.32, .66, YEL, YEL)],
-     False, False),                                                    # 60-79
-    (7,  11.5, [(0, 1, DORA, DRED), (0.20, .80, ORA, ORA)], False, False),  # 40-59
-    (11, 11.0, [(0, 1, RED, DRED), (0.30, .74, DORA, DORA)], False, True),  # 20-39
-    (15, 10.5, [(0, 1, DRED, K), (0.45, .55, RED, RED)], False, True),      # 0-19
+STONE, LSTONE = rgb(0x555555), rgb(0xAAAAAA)
+
+
+# The camp at the end of the trail: a lit campfire whose flame is the
+# battery, one look per 20%, each big enough to carry the percentage.
+BW, BH = 36, 40
+BONFIRES = [  # (tip, half width, layers), lowest battery first
+    (17, 10.5, [(0, 1, DRED, K), (0.40, .60, RED, RED)]),                     # 0-19
+    (13, 11.5, [(0, 1, RED, DRED), (0.28, .74, DORA, DORA)]),                 # 20-39
+    (9,  12.5, [(0, 1, DORA, DRED), (0.20, .80, ORA, ORA)]),                  # 40-59
+    (5,  13.0, [(0, 1, DORA, DRED), (0.16, .84, ORA, ORA), (0.30, .68, YEL, YEL)]),  # 60-79
+    (0,  13.5, [(0, 1, DORA, DRED), (0.16, .84, ORA, ORA), (0.30, .70, YEL, YEL),
+                (0.42, .56, PALE, PALE)]),                                     # 80-100
 ]
 
 
-def torch_frames():
-    frames = []
-    for tip, hw, layers, sparks, smoke in TORCH_STATES:
-        f = Image.new("RGBA", (TW, TH), CLEAR)
-        cx = TW / 2
-        # Handle: a tapering wooden stick.
-        for y in range(TORCH_BASE + 5, TH):
-            t = (y - TORCH_BASE - 5) / (TH - TORCH_BASE - 5)
-            half = 3.2 - 1.2 * t
-            for x in range(TW):
-                d = abs(x + 0.5 - cx)
-                if d <= half:
-                    edge = d > half - 1 or y == TH - 1
-                    grain = DBROWN if (x * 3 + y) % 7 == 0 else BROWN
-                    f.putpixel((x, y), K if edge else grain)
-        # Iron cup.
-        for y in range(TORCH_BASE - 1, TORCH_BASE + 5):
-            half = 7 - (y - TORCH_BASE + 1) * 0.6
-            for x in range(TW):
-                d = abs(x + 0.5 - cx)
-                if d <= half:
-                    edge = d > half - 1 or y in (TORCH_BASE - 1, TORCH_BASE + 4)
-                    f.putpixel((x, y), K if edge else (LGRAY if y == TORCH_BASE else DGRAY))
-        f.alpha_composite(layered_flame(TW, TH, tip, TORCH_BASE + 1, hw, layers, cx))
-        if sparks:
-            for x, y in ((3, 6), (22, 2), (20, 9)):
-                f.putpixel((x, y), YEL)
-        if smoke:
-            for k, (x, y) in enumerate(((15, tip - 2), (16, tip - 4), (16, tip - 6),
-                                        (15, tip - 8), (14, tip - 10))):
-                if y >= 0:
-                    f.putpixel((x, y), DGRAY if k < 3 else LGRAY)
-        frames.append(f)
-    sheet = Image.new("RGBA", (TW * len(frames), TH), CLEAR)
-    for i, fr in enumerate(frames):
-        sheet.alpha_composite(fr, (TW * i, 0))
+def camp_log(w, h, x0, y0, x1, y1, fill, grain):
+    def inside(x, y):
+        vx, vy = x1 - x0, y1 - y0
+        t = max(0, min(1, ((x - x0) * vx + (y - y0) * vy) / (vx * vx + vy * vy)))
+        px, py = x0 + vx * t, y0 + vy * t
+        return (x - px) ** 2 + (y - py) ** 2 <= 2.6 ** 2
+    return raster(w, h, inside, fill,
+                  shade=lambda x, y: grain if (x + 2 * y) % 5 == 0 else None)
+
+
+def camp_stones(f, w, h, xs, cy):
+    for sx in xs:
+        f.alpha_composite(raster(w, h,
+            lambda x, y, sx=sx: ((x - sx - 3) / 3.6) ** 2 + ((y - cy) / 2.6) ** 2 <= 1,
+            STONE, shade=lambda x, y: LSTONE if y < cy else None))
+
+
+def bonfires():
+    sheet = Image.new("RGBA", (BW * len(BONFIRES), BH), CLEAR)
+    for i, (tip, hw, layers) in enumerate(BONFIRES):
+        f = Image.new("RGBA", (BW, BH), CLEAR)
+        if i >= 3:                                   # side tongues on a big fire
+            tongues = [(0, 1, DORA, DRED), (0.25, .6, ORA, ORA)]
+            f.alpha_composite(layered_flame(BW, BH, tip + 10, 32, 6.5, tongues, 8.5, lean=-2))
+            f.alpha_composite(layered_flame(BW, BH, tip + 8, 32, 6.5, tongues, 27.5, lean=2))
+        f.alpha_composite(layered_flame(BW, BH, tip, 33, hw, layers, BW / 2))
+        f.alpha_composite(camp_log(BW, BH, 5, 37, 31, 31, BROWN, DBROWN))
+        f.alpha_composite(camp_log(BW, BH, 5, 31, 31, 37, BROWN, DBROWN))
+        camp_stones(f, BW, BH, (3, 11, 19, 27), 37)
+        sheet.alpha_composite(f, (BW * i, 0))
     return sheet
 
 
-# Campfire: crossed logs on a ring of stones, a wide flame with a pale
-# belly that carries last night's sleep.
-CW, CH = 36, 40
-STONE, LSTONE = rgb(0x555555), rgb(0xAAAAAA)
+# Campfire, unlit: burnt logs on a ring of stones, a plume of grey smoke
+# rising from them that carries last night's sleep. Grey and tapering
+# down to the logs, so it reads as smoke and not as a cloud; no flame, so
+# it never reads as the lit camp.
+CW, CH = 34, 44
+ASH = rgb(0x555555)
+SMOKE_Y = 11             # centre of the plume's head (CAMP_SMOKE_Y in journey.c)
 
 
 def campfire():
     f = Image.new("RGBA", (CW, CH), CLEAR)
-    # Side tongues behind the main flame.
-    tongues = [(0, 1, DORA, DRED), (0.25, .6, ORA, ORA)]
-    f.alpha_composite(layered_flame(CW, CH, 10, 32, 6.5, tongues, 8.5, lean=-2))
-    f.alpha_composite(layered_flame(CW, CH, 8, 32, 6.5, tongues, 27.5, lean=2))
-    f.alpha_composite(layered_flame(CW, CH, 0, 33, 13.5,
-        [(0, 1, DORA, DRED), (0.16, .84, ORA, ORA), (0.30, .70, YEL, YEL),
-         (0.42, .56, PALE, PALE)], CW / 2))
-    # Two crossed logs.
-    def log(x0, y0, x1, y1):
-        def inside(x, y):
-            vx, vy = x1 - x0, y1 - y0
-            t = max(0, min(1, ((x - x0) * vx + (y - y0) * vy) / (vx * vx + vy * vy)))
-            px, py = x0 + vx * t, y0 + vy * t
-            return (x - px) ** 2 + (y - py) ** 2 <= 2.6 ** 2
-        return raster(CW, CH, inside, BROWN,
-                      shade=lambda x, y: DBROWN if (x + 2 * y) % 5 == 0 else None)
-    f.alpha_composite(log(5, 37, 31, 31))
-    f.alpha_composite(log(5, 31, 31, 37))
-    # Stones along the front.
-    for sx in (3, 11, 19, 27):
-        f.alpha_composite(raster(CW, CH,
-            lambda x, y, sx=sx: ((x - sx - 3) / 3.6) ** 2 + ((y - 37) / 2.6) ** 2 <= 1,
-            STONE, shade=lambda x, y: LSTONE if y < 37 else None))
+    # The plume: a billowing head, leaning right, tapering to the logs.
+    blobs = [(13, 12, 8.5), (21, 10, 8.5), (26, 14, 4.5), (9, 15, 4.5),
+             (19, 20, 5), (16, 25, 3.6), (18, 29, 2.6), (17, 32, 1.8)]
+    f.alpha_composite(raster(CW, CH,
+        lambda x, y: any((x - cx) ** 2 + (y - cy) ** 2 <= r * r for cx, cy, r in blobs),
+        LGRAY, outline=DGRAY))
+    for x, y in ((29, 6), (31, 9), (5, 8), (27, 21), (11, 24)):   # stray wisps
+        f.putpixel((x, y), DGRAY)
+    f.alpha_composite(camp_log(CW, CH, 5, 41, 29, 34, DBROWN, ASH))   # burnt logs
+    f.alpha_composite(camp_log(CW, CH, 5, 34, 29, 41, DBROWN, ASH))
+    for x, y in ((15, 37), (18, 38), (16, 36)):                       # last embers
+        f.putpixel((x, y), DORA)
+    camp_stones(f, CW, CH, (2, 10, 18, 26), 41)
     return f
 
 
@@ -310,10 +305,10 @@ def save(im, rel):
 
 
 def main():
-    save(heart_lg(28, 25), "scene/heart.png")
+    save(heart_lg(), "scene/heart_lg.png")
     save(sky_frames(), "scene/sky.png")
-    save(torch_frames(), "scene/torch.png")
     save(campfire(), "scene/campfire.png")
+    save(bonfires(), "scene/bonfire.png")
     for n in ("idle_1", "walk_1", "walk_2", "walk_3"):
         scale2(f"mage/{n}.png", f"scene/mage_{n}.png")
 

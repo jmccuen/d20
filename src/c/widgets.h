@@ -1,7 +1,7 @@
 /*
- * widgets.h — date ribbon (with the heart and familiar), the familiar
- * and heart on their own, and the cloud that carries the weather. The
- * torch (battery) is carried by the adventurer: see journey.h.
+ * widgets.h — date ribbon (with the quill and familiar), the familiar on
+ * its own, the heart (heart rate) and the cloud (weather). The battery
+ * is the second camp's fire: see journey.h.
  */
 
 #pragma once
@@ -29,12 +29,12 @@ void widgets_deinit(void);
  * Call after theme_set() and whenever settings change. */
 void widgets_apply_theme(uint8_t familiar);
 
-/* Rectangular: heart (BPM) + date + familiar across the banner.
- * Round: the date on a pill filling `bounds` (heart and familiar drawn
- * separately). The date is "Wed 27 May · Day 147", shortened to fit. */
+/* Rectangular: quill + date + familiar across the banner.
+ * Round: the date on a pill filling `bounds` (familiar drawn separately).
+ * The date is "Day 147 · Wed 27 May", a size down if it does not fit. */
 void widgets_draw_ribbon(GContext *ctx, GRect bounds, int16_t day_of_year,
                          const char *weekday, const char *date_str,
-                         bool bluetooth, const char *bpm);
+                         bool bluetooth);
 
 /* The familiar alone, centred on `c`; faint when bluetooth is false.
  * on_page: drawn straight on the page (round) rather than the banner. */

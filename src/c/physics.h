@@ -30,3 +30,6 @@ void physics_throw(int16_t hour_value, int16_t tens_value, int16_t ones_value);
 /* True while a throw is in progress. physics owns the dice's position
  * and orientation for that time. */
 bool physics_is_active(void);
+
+/* Stops a throw in flight; the dice settle at home on their values. */
+void physics_cancel(void);

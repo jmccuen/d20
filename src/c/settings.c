@@ -38,6 +38,7 @@ static void set_defaults(Settings *s) {
   s->step_goal  = 10000;
   s->auto_roll  = AUTO_ROLL_NEVER;
   s->roll_on_shake = true;
+  s->always_d20 = false;
 }
 
 static void clamp(Settings *s) {
@@ -112,6 +113,7 @@ bool settings_apply(DictionaryIterator *iter) {
   if (tuple_int(dict_find(iter, MESSAGE_KEY_HOUR_MODE), &v))     { next.hour_mode  = (uint8_t)v; seen = true; }
   if (tuple_int(dict_find(iter, MESSAGE_KEY_AUTO_ROLL), &v))     { next.auto_roll  = (uint8_t)v; seen = true; }
   if (tuple_int(dict_find(iter, MESSAGE_KEY_ROLL_ON_SHAKE), &v)) { next.roll_on_shake = v != 0; seen = true; }
+  if (tuple_int(dict_find(iter, MESSAGE_KEY_ALWAYS_D20), &v))    { next.always_d20 = v != 0; seen = true; }
   if (!seen) return false;
 
   clamp(&next);
@@ -123,7 +125,8 @@ bool settings_apply(DictionaryIterator *iter) {
       next.hour_mode == s_settings.hour_mode &&
       next.step_goal == s_settings.step_goal &&
       next.auto_roll == s_settings.auto_roll &&
-      next.roll_on_shake == s_settings.roll_on_shake) {
+      next.roll_on_shake == s_settings.roll_on_shake &&
+      next.always_d20 == s_settings.always_d20) {
     return false;
   }
   s_settings = next;

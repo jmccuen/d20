@@ -172,8 +172,31 @@ int mock_anim_step(uint32_t dt) {
   return live;
 }
 
-AppTimer *app_timer_register(uint32_t ms, AppTimerCallback cb, void *d) { return (AppTimer *)1; }
-void app_timer_cancel(AppTimer *t) {}
+/* One-shot timers: kept until mock_fire_timers() runs them. */
+static struct { AppTimerCallback cb; void *data; } s_timers[4];
+AppTimer *app_timer_register(uint32_t ms, AppTimerCallback cb, void *d) {
+  for (int i = 0; i < 4; i++) {
+    if (!s_timers[i].cb) { s_timers[i].cb = cb; s_timers[i].data = d; return (AppTimer *)&s_timers[i]; }
+  }
+  return NULL;
+}
+void app_timer_cancel(AppTimer *t) {
+  for (int i = 0; i < 4; i++) if ((AppTimer *)&s_timers[i] == t) s_timers[i].cb = NULL;
+}
+int mock_fire_timers(void) {
+  int n = 0;
+  for (int i = 0; i < 4; i++) {
+    AppTimerCallback cb = s_timers[i].cb;
+    if (cb) { s_timers[i].cb = NULL; cb(s_timers[i].data); n++; }
+  }
+  return n;
+}
+unsigned long g_now_ms = 1000000;
+uint16_t time_ms(time_t *t, uint16_t *ms) {
+  if (t) *t = (time_t)(g_now_ms / 1000);
+  if (ms) *ms = (uint16_t)(g_now_ms % 1000);
+  return (uint16_t)(g_now_ms % 1000);
+}
 
 int g_steps = 4287, g_dist = 3120, g_sleep = 6 * 3600 + 720;
 HealthValue health_service_sum_today(HealthMetric m) {

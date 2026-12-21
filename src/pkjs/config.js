@@ -56,17 +56,17 @@ module.exports = [
     items: [
       { type: 'heading', defaultValue: 'Rolling' },
       {
-        type: 'radiogroup', messageKey: 'AUTO_ROLL', label: 'Throw the dice', defaultValue: '0',
-        description: 'A throw sends all three dice across the tray. Between throws, a die that changes just tips onto its new face. Throwing every minute uses more battery.',
+        type: 'radiogroup', messageKey: 'AUTO_ROLL', label: 'Throw the dice automatically', defaultValue: '0',
+        description: 'A throw sends all three dice across the tray. Otherwise a die that changes just tips onto its new face. Throwing every minute uses more battery.',
         options: [
-          { label: 'Only when I shake the watch', value: '0' },
+          { label: 'Never', value: '0' },
           { label: 'Every hour', value: '1' },
           { label: 'Every minute', value: '2' }
         ]
       },
       {
-        type: 'toggle', messageKey: 'ROLL_ON_SHAKE', label: 'Roll on shake', defaultValue: true,
-        description: 'Flick your wrist or tap the watch to throw the dice.'
+        type: 'toggle', messageKey: 'ROLL_ON_SHAKE', label: 'Also throw when I shake my wrist', defaultValue: true,
+        description: 'Tap the watch three times quickly to roll a D20: the result shows for a moment, then the dice roll back to the time.'
       }
     ]
   },
@@ -77,12 +77,16 @@ module.exports = [
       { type: 'heading', defaultValue: 'Units' },
       {
         type: 'radiogroup', messageKey: 'HOUR_MODE', label: 'Hour die', defaultValue: '0',
-        description: '24-hour time rolls a D20 instead of a D12.',
+        description: '24-hour time always rolls a D20.',
         options: [
           { label: 'Follow watch setting', value: '0' },
           { label: '12-hour (D12)', value: '1' },
           { label: '24-hour (D20)', value: '2' }
         ]
+      },
+      {
+        type: 'toggle', messageKey: 'ALWAYS_D20', label: 'Use a D20 for 12-hour time too', defaultValue: false,
+        description: 'Shows the hour on a D20 instead of a D12.'
       },
       {
         type: 'radiogroup', messageKey: 'TEMP_UNIT', label: 'Temperature', defaultValue: '0',

@@ -56,8 +56,8 @@ typedef enum {
   THEME_HEART_INK,
   THEME_ACCENT,         /* the goal flag */
   THEME_ACCENT_INK,     /* the steps written on the flag */
-  THEME_GLOW,           /* torchlight on BG_PANEL */
-  THEME_PAGE_GLOW,      /* torchlight on BG_BODY (round face) */
+  THEME_GLOW,           /* firelight on BG_PANEL */
+  THEME_PAGE_GLOW,      /* firelight on BG_BODY (round face) */
   THEME_PAGE_INK,       /* text drawn straight on BG_BODY (round face) */
   THEME_PAGE_TRAIL,     /* trail drawn straight on BG_BODY */
 

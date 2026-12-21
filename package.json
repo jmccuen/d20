@@ -36,6 +36,7 @@
       "HOUR_MODE",
       "AUTO_ROLL",
       "ROLL_ON_SHAKE",
+      "ALWAYS_D20",
       "WEATHER_TEMP",
       "WEATHER_CODE"
     ],
@@ -78,6 +79,14 @@
         },
         {
           "type": "bitmap",
+          "name": "IMAGE_FEATHER",
+          "file": "parchment/feather_icon.png",
+          "targetPlatforms": [
+            "emery"
+          ]
+        },
+        {
+          "type": "bitmap",
           "name": "IMAGE_MAGE_IDLE",
           "file": "scene/mage_idle_1.png"
         },
@@ -103,13 +112,13 @@
         },
         {
           "type": "bitmap",
-          "name": "IMAGE_HEART",
-          "file": "scene/heart.png"
+          "name": "IMAGE_HEART_LG",
+          "file": "scene/heart_lg.png"
         },
         {
           "type": "bitmap",
-          "name": "IMAGE_TORCH",
-          "file": "scene/torch.png"
+          "name": "IMAGE_BONFIRE",
+          "file": "scene/bonfire.png"
         },
         {
           "type": "bitmap",

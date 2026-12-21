@@ -1,5 +1,6 @@
 /*
- * journey.c — campfire, winding trail, adventurer with torch, goal flag.
+ * journey.c — two camps, the winding trail between them, the adventurer,
+ * and the goal flag.
  *
  * Adventurer position is a fixed-point fraction of the walk span,
  * 0..TRAIL_MAX, so the slide animation is independent of the layout.
@@ -26,18 +27,19 @@
 #define STRIDE_PX          5
 
 /* Sprite sizes from tools/gen_icons.py. */
-#define TORCH_W           26
-#define TORCH_H           46
-#define TORCH_STATES       5
-#define CAMP_H            40
-#define CAMP_CORE_Y       22   /* centre of the campfire flame's pale belly */
+#define CAMP_H            44
+#define CAMP_SMOKE_Y      11   /* centre of the smoke plume's head, from the top */
+#define FIRE_W            36
+#define FIRE_H            40
+#define FIRE_STATES        5   /* one flame per 20% of battery */
 
-/* Centre of each torch flame's body, from the top of the frame, where
- * the battery number goes (the flame shrinks as the battery drops). */
-static const int8_t s_torch_core_y[TORCH_STATES] = { 20, 21, 22, 24, 26 };
+/* Centre of each flame's body, from the top of the frame, where the
+ * battery number goes (the flame shrinks as the battery drops). */
+static const int8_t s_fire_core_y[FIRE_STATES] = { 27, 25, 23, 22, 20 };
 
 /* Flag banner. */
 #define FLAG_H            17
+#define FLAG_H_SMALL      15
 #define FLAG_NOTCH         5
 
 static struct {
@@ -58,8 +60,8 @@ static struct {
 static GBitmap *s_idle;
 static GBitmap *s_walk[3];
 static GBitmap *s_camp;
-static GBitmap *s_torch_sheet;
-static GBitmap *s_torch[TORCH_STATES];
+static GBitmap *s_fire_sheet;
+static GBitmap *s_fire[FIRE_STATES];
 
 /* --- Slide animation ---------------------------------------------------- */
 
@@ -128,10 +130,10 @@ void journey_init(Layer *layer, int32_t step_goal) {
   s_walk[1] = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_MAGE_WALK_2);
   s_walk[2] = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_MAGE_WALK_3);
   s_camp    = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_CAMPFIRE);
-  s_torch_sheet = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_TORCH);
-  for (int i = 0; i < TORCH_STATES; i++) {
-    s_torch[i] = s_torch_sheet
-      ? gbitmap_create_as_sub_bitmap(s_torch_sheet, GRect(i * TORCH_W, 0, TORCH_W, TORCH_H))
+  s_fire_sheet = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BONFIRE);
+  for (int i = 0; i < FIRE_STATES; i++) {
+    s_fire[i] = s_fire_sheet
+      ? gbitmap_create_as_sub_bitmap(s_fire_sheet, GRect(i * FIRE_W, 0, FIRE_W, FIRE_H))
       : NULL;
   }
 }
@@ -143,10 +145,10 @@ void journey_deinit(void) {
   }
   s_j.layer = NULL;
   /* Sub-bitmaps share data with their parent: destroy them first. */
-  for (int i = 0; i < TORCH_STATES; i++) {
-    if (s_torch[i]) { gbitmap_destroy(s_torch[i]); s_torch[i] = NULL; }
+  for (int i = 0; i < FIRE_STATES; i++) {
+    if (s_fire[i]) { gbitmap_destroy(s_fire[i]); s_fire[i] = NULL; }
   }
-  if (s_torch_sheet) { gbitmap_destroy(s_torch_sheet); s_torch_sheet = NULL; }
+  if (s_fire_sheet) { gbitmap_destroy(s_fire_sheet); s_fire_sheet = NULL; }
   GBitmap **all[] = { &s_idle, &s_walk[0], &s_walk[1], &s_walk[2], &s_camp };
   for (unsigned i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
     if (*all[i]) { gbitmap_destroy(*all[i]); *all[i] = NULL; }
@@ -199,40 +201,51 @@ static void draw_bottom_centred(GContext *ctx, GBitmap *bmp, int16_t x,
     GRect(x - sz.w / 2, bottom - sz.h, sz.w, sz.h));
 }
 
-static int16_t trail_y(const JourneyGeom *g, int16_t x) {
+/* A point on the trail, t = 0 (first camp) .. TRAIL_MAX (second camp). */
+static GPoint trail_point(const JourneyGeom *g, int32_t t) {
+  if (g->arc) {
+    int32_t deg10 = g->arc_a0 * 10 + (int32_t)(g->arc_a1 - g->arc_a0) * 10 * t / TRAIL_MAX;
+    int32_t a = deg10 * TRIG_MAX_ANGLE / 3600;
+    int32_t r = g->arc_r
+              + (int32_t)g->arc_amp * cos_lookup(a * g->arc_waves) / TRIG_MAX_RATIO;
+    return GPoint(g->arc_c.x + (int16_t)(r * cos_lookup(a) / TRIG_MAX_RATIO),
+                  g->arc_c.y + (int16_t)(r * sin_lookup(a) / TRIG_MAX_RATIO));
+  }
+  int16_t x = g->trail_x0 + (int16_t)((int32_t)(g->trail_x1 - g->trail_x0) * t / TRAIL_MAX);
   int32_t a = (int32_t)(x - g->low_x) * TRIG_MAX_ANGLE / g->period;
-  return g->mid + (int16_t)((int32_t)g->amp * cos_lookup(a) / TRIG_MAX_RATIO);
+  return GPoint(x, g->mid + (int16_t)((int32_t)g->amp * cos_lookup(a) / TRIG_MAX_RATIO));
 }
 
-/* Torch look for a battery percentage: one per 20%. */
-static uint8_t torch_state(uint8_t pct) {
-  if (pct >= 80) return 0;
-  if (pct >= 60) return 1;
-  if (pct >= 40) return 2;
-  if (pct >= 20) return 3;
-  return 4;
+/* Trail length in px, near enough for dash spacing and the walk cycle. */
+static int16_t trail_length(const JourneyGeom *g) {
+  if (!g->arc) return g->trail_x1 - g->trail_x0;
+  int32_t span = g->arc_a1 - g->arc_a0;
+  if (span < 0) span = -span;
+  return (int16_t)(span * g->arc_r * 2 * 355 / 113 / 360);
 }
 
-/* The adventurer's position and the ground under their feet. */
-static int16_t walker_x(const JourneyGeom *g) {
-  return g->walk_x0
-       + (int16_t)((int64_t)(g->walk_x1 - g->walk_x0) * s_j.p_current / TRAIL_MAX);
+/* Flame for a battery percentage: one per 20%. */
+static uint8_t fire_state(uint8_t pct) {
+  uint8_t st = pct / 20;
+  return st >= FIRE_STATES ? FIRE_STATES - 1 : st;
 }
 
-/* Top-left of the torch frame, for the adventurer at x. */
-static GPoint torch_origin(const JourneyGeom *g, int16_t x) {
-  int16_t ground = trail_y(g, x) + 2;
-  return GPoint(x + g->torch_dx - TORCH_W / 2, ground - g->torch_lift - TORCH_H);
+static bool walking(void) {
+  return s_j.slide && !s_j.sleeping;
+}
+
+/* Where the adventurer stands: bottom-centre of the sprite. */
+static int32_t walker_t(const JourneyGeom *g) {
+  return g->walk_t0 + (int32_t)(g->walk_t1 - g->walk_t0) * s_j.p_current / TRAIL_MAX;
 }
 
 void journey_draw_glow(GContext *ctx) {
   const JourneyGeom *g = &s_j.g;
-  GPoint o = torch_origin(g, walker_x(g));
-  GPoint c = GPoint(o.x + TORCH_W / 2, o.y + 18);
-  /* Solid near the flame, a dithered fringe beyond it; both shrink as
-   * the battery drops, so a dying torch lights almost nothing. */
-  int16_t outer = 9 + s_j.battery * 21 / 100;
-  int16_t inner = outer * 11 / 20;
+  GPoint c = GPoint(g->fire.x, g->fire.y - 17);
+  /* Firelight: solid near the flame, a dithered fringe beyond it; both
+   * shrink as the battery drops, so a dying fire lights almost nothing. */
+  int16_t outer = 13 + s_j.battery * 17 / 100;
+  int16_t inner = outer * 12 / 20;
   int32_t o2 = (int32_t)outer * outer, i2 = (int32_t)inner * inner;
   GRect k = g->glow_clip;
   graphics_context_set_stroke_color(ctx, theme_color(g->glow));
@@ -254,25 +267,31 @@ void journey_draw_glow(GContext *ctx) {
   }
 }
 
-/* Goal flag: a pole with a swallowtail banner in the theme accent,
- * flying away from the trail, today's steps written on it. */
-static void draw_flag(GContext *ctx, GPoint foot, int16_t top, const char *label) {
-  TextSize size = TEXT_18;
+/* Goal flag: a pole planted in the second camp's fire, with a
+ * swallowtail banner in the theme accent, today's steps written on it.
+ * `foot` is where the pole meets the ground. */
+static void draw_flag(GContext *ctx, const JourneyGeom *g, GPoint foot,
+                      const char *label) {
+  TextSize size = g->flag_small ? TEXT_14 : TEXT_18;
   int16_t tw = text_width(label, size);
-  if (tw > 34) { size = TEXT_14; tw = text_width(label, size); }
-  int16_t w = tw + 10 + FLAG_NOTCH;
+  if (tw > 34 && size != TEXT_14) { size = TEXT_14; tw = text_width(label, size); }
+  int16_t h = size == TEXT_14 ? FLAG_H_SMALL : FLAG_H;
+  int16_t w = tw + 9 + FLAG_NOTCH;
+  int16_t top = foot.y - g->flag_rise;
+  int16_t d = g->flag_dir < 0 ? -1 : 1;
 
   graphics_context_set_stroke_color(ctx, GColorBlack);
   graphics_context_set_stroke_width(ctx, 2);
   graphics_draw_line(ctx, foot, GPoint(foot.x, top - 2));
 
-  int16_t x0 = foot.x + 1, x1 = foot.x + w;
+  /* x0 at the pole, x1 at the swallowtail. */
+  int16_t x0 = foot.x + d, x1 = foot.x + d * w;
   GPoint pts[5] = {
     GPoint(x0, top),
     GPoint(x1, top),
-    GPoint(x1 - FLAG_NOTCH, top + FLAG_H / 2),
-    GPoint(x1, top + FLAG_H - 1),
-    GPoint(x0, top + FLAG_H - 1),
+    GPoint(x1 - d * FLAG_NOTCH, top + h / 2),
+    GPoint(x1, top + h - 1),
+    GPoint(x0, top + h - 1),
   };
   GPathInfo info = { .num_points = 5, .points = pts };
   GPath *path = gpath_create(&info);
@@ -283,7 +302,8 @@ static void draw_flag(GContext *ctx, GPoint foot, int16_t top, const char *label
     gpath_draw_outline(ctx, path);
     gpath_destroy(path);
   }
-  text_draw(ctx, label, size, GPoint(x0 + (w - FLAG_NOTCH) / 2, top + FLAG_H / 2),
+  text_draw(ctx, label, size,
+            GPoint(x0 + d * (w - FLAG_NOTCH) / 2, top + h / 2),
             TEXT_CENTRE, theme_color(THEME_ACCENT_INK));
 }
 
@@ -291,19 +311,31 @@ void journey_draw(GContext *ctx, const char *trail_label) {
   const JourneyGeom *g = &s_j.g;
   GColor ink = theme_color(g->ink);
 
-  /* Trail: a worn path of short dashes following the curve. Sparser
-   * while sleeping. */
+  /* Trail: a worn path of short dashes. Sparser while sleeping. */
   graphics_context_set_stroke_color(ctx, theme_color(g->trail));
   graphics_context_set_stroke_width(ctx, 2);
-  int16_t on = 4, period = s_j.sleeping ? 9 : 6;
-  for (int16_t x = g->trail_x0; x < g->trail_x1; x += period) {
-    int16_t e = x + on < g->trail_x1 ? x + on : g->trail_x1;
-    graphics_draw_line(ctx, GPoint(x, trail_y(g, x)), GPoint(e, trail_y(g, e)));
+  int16_t len = trail_length(g);
+  int16_t on = 3, period = s_j.sleeping ? 11 : 8;
+  for (int16_t d = 0; d < len; d += period) {
+    int16_t e = d + on < len ? d + on : len;
+    graphics_draw_line(ctx, trail_point(g, (int32_t)d * TRAIL_MAX / len),
+                       trail_point(g, (int32_t)e * TRAIL_MAX / len));
   }
-  draw_flag(ctx, GPoint(g->trail_x1, trail_y(g, g->trail_x1) + 1), g->flag_top,
-            trail_label);
 
-  /* The campfire, last night's sleep (whole hours) in its flame. */
+  /* The camp at the end of the trail. The flag first, so its pole stands
+   * in the fire; then the fire, the battery burning in its flame: black
+   * on the bright flames, white on the last, dark red one. */
+  draw_flag(ctx, g, GPoint(g->fire.x + g->flag_dx, g->fire.y - 5), trail_label);
+  uint8_t st = fire_state(s_j.battery);
+  draw_bottom_centred(ctx, s_fire[st], g->fire.x, g->fire.y);
+  char pct[6];
+  snprintf(pct, sizeof(pct), "%d", s_j.battery);
+  text_draw(ctx, pct, (st >= 2 && strlen(pct) < 3) ? TEXT_18 : TEXT_14,
+            GPoint(g->fire.x, g->fire.y - FIRE_H + s_fire_core_y[st]), TEXT_CENTRE,
+            st == 0 ? GColorWhite : GColorBlack);
+
+  /* The burnt-out campfire, last night's sleep (whole hours) in its
+   * smoke: fixed black on the fixed grey plume. */
   draw_bottom_centred(ctx, s_camp, g->camp.x, g->camp.y);
   char buf[8];
   if (s_j.sleep_secs <= 0) {
@@ -312,37 +344,24 @@ void journey_draw(GContext *ctx, const char *trail_label) {
     snprintf(buf, sizeof(buf), "%ldh", (long)((s_j.sleep_secs + 1800) / 3600));
   }
   text_draw(ctx, buf, strlen(buf) > 2 ? TEXT_14 : TEXT_18,
-            GPoint(g->camp.x, g->camp.y - CAMP_H + CAMP_CORE_Y), TEXT_CENTRE,
+            GPoint(g->camp.x, g->camp.y - CAMP_H + CAMP_SMOKE_Y), TEXT_CENTRE,
             GColorBlack);
 
   /* Adventurer on the trail: walk frames while sliding (advanced by
    * distance so the feet match the ground), idle otherwise. */
-  int16_t x = walker_x(g);
-  int16_t ground = trail_y(g, x) + 2;
+  GPoint foot = trail_point(g, walker_t(g));
+  foot.y += 2;
   GBitmap *frame = s_idle;
-  if (s_j.slide && !s_j.sleeping) {
-    frame = s_walk[(x / STRIDE_PX) % 3];
+  if (walking()) {
+    int32_t walked = (int32_t)len * walker_t(g) / TRAIL_MAX;
+    frame = s_walk[(walked / STRIDE_PX) % 3];
   }
-  draw_bottom_centred(ctx, frame, x, ground);
-
-  /* The torch in their hand, the battery burning in its flame: black on
-   * the bright flames, white on the last, dark red one. */
-  uint8_t st = torch_state(s_j.battery);
-  GPoint o = torch_origin(g, x);
-  if (s_torch[st]) {
-    graphics_context_set_compositing_mode(ctx, GCompOpSet);
-    graphics_draw_bitmap_in_rect(ctx, s_torch[st], GRect(o.x, o.y, TORCH_W, TORCH_H));
-  }
-  char pct[6];
-  snprintf(pct, sizeof(pct), "%d", s_j.battery);
-  text_draw(ctx, pct, strlen(pct) > 2 ? TEXT_14 : TEXT_18,
-            GPoint(o.x + TORCH_W / 2, o.y + s_torch_core_y[st]), TEXT_CENTRE,
-            st == TORCH_STATES - 1 ? GColorWhite : GColorBlack);
+  draw_bottom_centred(ctx, frame, foot.x, foot.y);
 
   if (s_j.sleeping) {
     graphics_context_set_text_color(ctx, ink);
     graphics_draw_text(ctx, "z", fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-      GRect(x - 18, ground - 44, 14, 22),
+      GRect(foot.x + 8, foot.y - 44, 14, 22),
       GTextOverflowModeFill, GTextAlignmentLeft, NULL);
   }
 }

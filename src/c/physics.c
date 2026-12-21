@@ -549,3 +549,9 @@ void physics_throw(int16_t hour_value, int16_t tens_value, int16_t ones_value) {
 bool physics_is_active(void) {
   return s_anim != NULL;
 }
+
+void physics_cancel(void) {
+  /* Unscheduling runs the teardown, which settles the dice at home. */
+  if (s_anim) animation_unschedule(s_anim);
+  s_anim = NULL;
+}

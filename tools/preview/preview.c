@@ -6,6 +6,8 @@ extern struct tm g_tm;
 extern int g_steps, g_dist, g_sleep, g_hr;
 extern bool g_24h;
 int mock_anim_step(uint32_t dt);
+int mock_fire_timers(void);
+extern unsigned long g_now_ms;
 void mock_render_layer(Layer *l, int ox, int oy);
 DictionaryIterator *mock_dict(int n, const uint32_t *keys, const char **vals);
 struct Window { Layer *root; GColor bg; };
@@ -40,6 +42,9 @@ static void hour_mode(const char *m) {
   const char *v[] = { m };
   face_on_settings(mock_dict(1, k, v));
 }
+
+/* A single tap, long after any earlier one (three quick taps roll a D20). */
+static void tap(void) { g_now_ms += 10000; face_on_tap(0, 0); }
 
 static void settle(void) { while (mock_anim_step(33)) {} }
 
@@ -79,9 +84,25 @@ static void store_roll(const char *asset, const char *theme, const char *fam,
   srand(seed);
   begin(asset);
   hold(900);
-  face_on_tap(0, 0);
+  tap();
   play();
   hold(1600);
+}
+
+/* Triple tap: a free D20 roll, the hold, then the throw back to the time. */
+static void store_d20(const char *asset, const char *theme, const Scene *c, unsigned seed) {
+  settings(theme, "0", "0", "0", "0");
+  scene(c);
+  srand(seed);
+  begin(asset);
+  hold(700);
+  g_now_ms += 10000;
+  for (int i = 0; i < 3; i++) { g_now_ms += 250; face_on_tap(0, 0); }
+  play();
+  hold(1800);
+  mock_fire_timers();
+  play();
+  hold(1200);
 }
 
 static void store_day(void) {
@@ -95,6 +116,7 @@ static void store_day(void) {
     { 19, 56, 10200,   5, 15, 5,  70 },
   };
   set_date(4, 27);
+  g_sleep = 7 * 3600 + 600;
   settings("0", "0", "0", "0", "0");
   begin("day");
   for (unsigned i = 0; i < sizeof(day) / sizeof(day[0]); i++) {
@@ -105,7 +127,7 @@ static void store_day(void) {
     face_on_weather(day[i].temp, day[i].icon);
     face_on_health(HealthEventHeartRateUpdate);
     set_time(day[i].h, day[i].m);
-    face_on_tick(&g_tm, MINUTE_UNIT | HOUR_UNIT);
+    face_on_tick(&g_tm, MINUTE_UNIT | HOUR_UNIT | (i == 0 ? DAY_UNIT : 0));
     play();
     hold(1100);
   }
@@ -157,7 +179,7 @@ int main(int argc, char **argv) {
     for (int h = 1; h <= 12; h++) { set_time(h, h == 12 ? 0 : (h * 5 + h % 10) % 60); face_on_tick(&g_tm, MINUTE_UNIT); while (mock_anim_step(33)) {}
       char n[16]; sprintf(n, "val%02d", h); frame(n); }
   } else if (!strcmp(mode, "throw")) {
-    face_on_tap(0, 0);
+    tap();
     int i = 0; char n[16];
     do { sprintf(n, "t%03d", i++); frame(n); } while (mock_anim_step(33));
     sprintf(n, "t%03d", i++); frame(n);
@@ -188,6 +210,11 @@ int main(int argc, char **argv) {
     store_still("still_d20", "3", "0", "3", "0", "0", &night);
     store_roll("roll_d20", "1", "4", "0", "0", &night, 53);
     hour_mode("1");
+    store_d20("roll_free_d20", "0", &lunch, 5);
+    { uint32_t k[] = { MESSAGE_KEY_ALWAYS_D20 }; const char *on[] = { "1" }, *off[] = { "0" };
+      face_on_settings(mock_dict(1, k, on));
+      store_still("still_d20_12h", "2", "0", "2", "0", "0", &dusk);
+      face_on_settings(mock_dict(1, k, off)); }
     store_day();
   } else if (!strcmp(mode, "rollcfg")) {
     /* Settings check: prints how many animation frames each event runs. */
@@ -197,16 +224,16 @@ int main(int argc, char **argv) {
     const char *v1[] = { "0", "1" }, *v2[] = { "2", "1" }, *v3[] = { "1", "0" };
     face_on_settings(mock_dict(2, k, v1));
     set_time(10, 26); face_on_tick(&g_tm, MINUTE_UNIT); FRAMES("never: minute tick (tumble)");
-    face_on_tap(0, 0);                                  FRAMES("never: shake on (throw)");
+    tap();                                  FRAMES("never: shake on (throw)");
     face_on_settings(mock_dict(2, k, v2));
     set_time(10, 27); face_on_tick(&g_tm, MINUTE_UNIT); FRAMES("minute: minute tick (throw)");
     face_on_settings(mock_dict(2, k, v3));
     set_time(10, 28); face_on_tick(&g_tm, MINUTE_UNIT); FRAMES("hour: minute tick (tumble)");
     set_time(11, 0); face_on_tick(&g_tm, MINUTE_UNIT | HOUR_UNIT); FRAMES("hour: hour tick (throw)");
-    face_on_tap(0, 0);                                  FRAMES("shake off: tap (nothing)");
+    tap();                                  FRAMES("shake off: tap (nothing)");
   } else if (!strcmp(mode, "throw24")) {
     hour_mode("2"); set_time(22, 47); face_on_tick(&g_tm, MINUTE_UNIT | HOUR_UNIT); settle();
-    face_on_tap(0, 0);
+    tap();
     int i = 0; char n[16];
     do { sprintf(n, "t%03d", i++); frame(n); } while (mock_anim_step(33));
     sprintf(n, "t%03d", i++); frame(n);
