@@ -41,5 +41,9 @@ void dice3d_orthonormalize(DieMat *m);
 void dice3d_delta(const DieMat *from, const DieMat *to,
                   int16_t axis[3], int32_t *angle);
 
+/* The felt of the tray, in the coordinates the dice are drawn in (round:
+ * the circle inscribed in it). Shadows are kept on it. */
+void dice3d_set_felt(GRect felt, bool round);
+
 void dice3d_draw_shadow(GContext *ctx, const Die *die);
 void dice3d_draw(GContext *ctx, const Die *die);

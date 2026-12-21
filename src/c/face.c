@@ -22,6 +22,7 @@
 
 #include "face.h"
 #include "die.h"
+#include "dice3d.h"
 #include "journey.h"
 #include "physics.h"
 #include "settings.h"
@@ -95,8 +96,9 @@ static void layout_build(GRect screen) {
    * Built for 260 x 260 and scaled from the screen size. */
   int16_t S = screen.size.w;
   #define R(v) ((int16_t)((v) * S / 260))
-  L->ribbon = GRect(R(60), R(16), R(140), R(24));
-  L->stage  = GRect(R(60), R(44), R(140), R(140));
+  /* Low enough that the pill's ends stay 5 px clear of the bezel. */
+  L->ribbon = GRect(R(60), R(21), R(140), R(24));
+  L->stage  = GRect(R(60), R(45), R(140), R(140));
   L->info   = screen;
   L->felt   = GRect(0, 0, R(140), R(140));
   L->round_tray = true;
@@ -109,7 +111,7 @@ static void layout_build(GRect screen) {
   L->ones_c = GPoint(R(105), R(94));
 
   L->spot_c = GPoint(R(70), R(70));
-  L->spot_r = R(56);
+  L->spot_r = R(52);
 
   /* No plates: they get cut by the bezel. Everything sits straight on
    * the page in the page ink; only the date keeps its pill. */
@@ -120,9 +122,9 @@ static void layout_build(GRect screen) {
   /* The route: a clean arc of radius 110 about the screen centre (the
    * bezel's own curve; a wandering route fights it), from the camp left
    * this morning (152 degrees) under the tray towards tonight's camp on
-   * the right. The flag's pole stands at the fire's left edge with the
-   * banner at flame height, the only place it clears both the tray and
-   * the bezel; the adventurer stops short of it. */
+   * the right. The flag's pole stands in the fire, left of centre, the
+   * banner flying right above the flame: between the tray and the
+   * bezel. The adventurer stops short of the camp. */
   JourneyGeom *j = &L->journey;
   j->arc    = true;
   j->arc_c  = GPoint(S / 2, S / 2);
@@ -131,8 +133,8 @@ static void layout_build(GRect screen) {
   j->camp   = GPoint(R(32), R(174));
   j->fire   = GPoint(R(216), R(198));
   j->walk_t0 = 1150;     j->walk_t1 = 7400;
-  j->flag_dx = -R(19);   j->flag_rise = R(10);
-  j->flag_dir = -1;      j->flag_small = true;
+  j->flag_dx = -R(10);   j->flag_rise = R(57);
+  j->flag_dir = 1;       j->flag_small = true;
   j->glow_clip   = screen;
   j->glow_hole_c = GPoint(L->stage.origin.x + R(70), L->stage.origin.y + R(70));
   j->glow_hole_r = R(70);
@@ -157,7 +159,7 @@ static void layout_build(GRect screen) {
   L->tens_c = GPoint(143, 34);
   L->ones_c = GPoint(157, 85);
   L->spot_c = GPoint(screen.size.w / 2, 60);
-  L->spot_r = 52;
+  L->spot_r = 48;
 
   /* The info area as one scene, every number inside its object. Left:
    * the heart, and under it the camp left this morning, sleep in its
@@ -457,6 +459,13 @@ void face_init(Window *window) {
   tumble_init(&s_tens_tumble, &s_tens_die, s_dice_layer);
   tumble_init(&s_ones_tumble, &s_ones_die, s_dice_layer);
 
+  {
+    /* On round the frame is the outer ring of `felt`. */
+    int16_t in = s_lay.round_tray ? s_lay.tray_frame : 0;
+    dice3d_set_felt(GRect(s_lay.felt.origin.x + in, s_lay.felt.origin.y + in,
+                          s_lay.felt.size.w - 2 * in, s_lay.felt.size.h - 2 * in),
+                    s_lay.round_tray);
+  }
   physics_init(s_dice_layer, &s_hour_die, &s_tens_die, &s_ones_die,
                s_lay.felt, s_lay.round_tray);
 

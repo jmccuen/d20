@@ -542,13 +542,47 @@ static GColor contrast_ink(int fill_step) {
 
 /* --- Public draw -------------------------------------------------------- */
 
+static GRect s_felt;        /* the shadow stays on this; w 0 = anywhere */
+static bool  s_felt_round;
+
+void dice3d_set_felt(GRect felt, bool round) {
+  s_felt = felt;
+  s_felt_round = round;
+}
+
+/* The longest shadow, up to `want`, that keeps the die's shadow on the
+ * felt: a die near the tray's wall casts a shorter one rather than
+ * painting the wall and whatever is beyond it. */
+static GPoint shadow_offset(const Die *die, GPoint want) {
+  if (s_felt.size.w <= 0) return want;
+  int16_t r = die->radius;
+  if (!s_felt_round) {
+    int16_t room_x = s_felt.origin.x + s_felt.size.w - (die->center.x + r);
+    int16_t room_y = s_felt.origin.y + s_felt.size.h - (die->center.y + r);
+    if (want.x > room_x) want.x = room_x > 0 ? room_x : 0;
+    if (want.y > room_y) want.y = room_y > 0 ? room_y : 0;
+    return want;
+  }
+  int32_t cx = s_felt.origin.x + s_felt.size.w / 2;
+  int32_t cy = s_felt.origin.y + s_felt.size.h / 2;
+  int32_t reach = s_felt.size.w / 2 - r;
+  for (int k = 8; k > 0; k--) {             /* full length, then shorter */
+    int32_t dx = die->center.x + want.x * k / 8 - cx;
+    int32_t dy = die->center.y + want.y * k / 8 - cy;
+    if (reach >= 0 && dx * dx + dy * dy <= reach * reach) {
+      return GPoint(want.x * k / 8, want.y * k / 8);
+    }
+  }
+  return GPoint(0, 0);
+}
+
 void dice3d_draw_shadow(GContext *ctx, const Die *die) {
   Scene sc;
   scene_build(die, &sc);
 
   /* The shadow is the die's own silhouette, slid down and to the right
    * (away from the light). */
-  GPoint offset = GPoint(die->radius / 7 + 1, die->radius / 5 + 1);
+  GPoint offset = shadow_offset(die, GPoint(die->radius / 7 + 1, die->radius / 5 + 1));
   graphics_context_set_antialiased(ctx, true);
   graphics_context_set_fill_color(ctx, theme_color(THEME_TRAY_SHADOW));
   for (int f = 0; f < sc.model.n_faces; f++) {
