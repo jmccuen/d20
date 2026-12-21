@@ -29,13 +29,13 @@
 /* Sprite sizes from tools/gen_icons.py. */
 #define CAMP_H            44
 #define CAMP_SMOKE_Y      11   /* centre of the smoke plume's head, from the top */
-#define FIRE_W            36
-#define FIRE_H            40
+#define FIRE_W            44
+#define FIRE_H            46
 #define FIRE_STATES        5   /* one flame per 20% of battery */
 
 /* Centre of each flame's body, from the top of the frame, where the
  * battery number goes (the flame shrinks as the battery drops). */
-static const int8_t s_fire_core_y[FIRE_STATES] = { 27, 25, 23, 22, 20 };
+static const int8_t s_fire_core_y[FIRE_STATES] = { 32, 30, 28, 26, 24 };
 
 /* Flag banner. */
 #define FLAG_H            17
@@ -241,10 +241,10 @@ static int32_t walker_t(const JourneyGeom *g) {
 
 void journey_draw_glow(GContext *ctx) {
   const JourneyGeom *g = &s_j.g;
-  GPoint c = GPoint(g->fire.x, g->fire.y - 17);
+  GPoint c = GPoint(g->fire.x, g->fire.y - 20);
   /* Firelight: solid near the flame, a dithered fringe beyond it; both
    * shrink as the battery drops, so a dying fire lights almost nothing. */
-  int16_t outer = 13 + s_j.battery * 17 / 100;
+  int16_t outer = 16 + s_j.battery * 19 / 100;
   int16_t inner = outer * 12 / 20;
   int32_t o2 = (int32_t)outer * outer, i2 = (int32_t)inner * inner;
   GRect k = g->glow_clip;
@@ -330,7 +330,7 @@ void journey_draw(GContext *ctx, const char *trail_label) {
   draw_bottom_centred(ctx, s_fire[st], g->fire.x, g->fire.y);
   char pct[6];
   snprintf(pct, sizeof(pct), "%d", s_j.battery);
-  text_draw(ctx, pct, (st >= 2 && strlen(pct) < 3) ? TEXT_18 : TEXT_14,
+  text_draw(ctx, pct, TEXT_18,
             GPoint(g->fire.x, g->fire.y - FIRE_H + s_fire_core_y[st]), TEXT_CENTRE,
             st == 0 ? GColorWhite : GColorBlack);
 

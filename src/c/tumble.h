@@ -25,7 +25,6 @@
 typedef enum {
   TUMBLE_QUICK,
   TUMBLE_SHAKE,
-  TUMBLE_ROLL,   /* a long free roll: two extra turns, 1.4 s */
 } TumbleKind;
 
 typedef struct {

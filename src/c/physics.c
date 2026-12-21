@@ -106,6 +106,8 @@ typedef struct {
 } Body;
 
 static Body       s_bodies[MAX_BODIES];
+static Die       *s_time_dice[MAX_BODIES];
+static int        s_count = MAX_BODIES;   /* bodies in this throw: 3, or 1 */
 static Layer     *s_stage_layer;
 static GRect      s_tray;
 static bool       s_round;
@@ -163,13 +165,15 @@ static int32_t smooth(int32_t u) {
 
 static void sim_reset(uint32_t seed) {
   s_rng = seed;
-  for (int i = 0; i < MAX_BODIES; i++) {
+  for (int i = 0; i < s_count; i++) {
     Body *b = &s_bodies[i];
     b->px = b->home_x * POS_SCALE;
     b->py = b->home_y * POS_SCALE;
     int32_t dir   = rng_in(0, TRIG_MAX_ANGLE - 1);
     int32_t speed = rng_in(SPEED_MIN, SPEED_MAX);
-    if (b->die->type != DIE_TENS && b->die->type != DIE_ONES) {
+    /* The big hour die is thrown a little more gently; a die alone in
+     * the tray has the room for a full throw. */
+    if (s_count > 1 && b->die->type != DIE_TENS && b->die->type != DIE_ONES) {
       speed = speed * 3 / 4;
     }
     b->vx = (int32_t)((int64_t)cos_lookup(dir) * speed / TRIG_MAX_RATIO);
@@ -264,7 +268,7 @@ static void clamp_to_tray(const Body *b, int32_t *x, int32_t *y) {
 
 /* One raw step. Returns nothing; positions/velocities update in place. */
 static void sim_step(void) {
-  for (int i = 0; i < MAX_BODIES; i++) {
+  for (int i = 0; i < s_count; i++) {
     Body *b = &s_bodies[i];
     b->px += b->vx;
     b->py += b->vy;
@@ -281,13 +285,13 @@ static void sim_step(void) {
       b->vy -= b->vy * FRICTION / sp;
     }
   }
-  for (int i = 0; i < MAX_BODIES; i++) {
-    for (int j = i + 1; j < MAX_BODIES; j++) {
+  for (int i = 0; i < s_count; i++) {
+    for (int j = i + 1; j < s_count; j++) {
       collide(&s_bodies[i], &s_bodies[j]);
     }
   }
   /* A collision can push a die into a wall; put it back. */
-  for (int i = 0; i < MAX_BODIES; i++) bounce_walls(&s_bodies[i]);
+  for (int i = 0; i < s_count; i++) bounce_walls(&s_bodies[i]);
 }
 
 /* --- Planning ----------------------------------------------------------- */
@@ -298,7 +302,7 @@ static void sim_step(void) {
 static int32_t try_seed(uint32_t seed) {
   sim_reset(seed);
   int32_t lx[MAX_BODIES], ly[MAX_BODIES];
-  for (int i = 0; i < MAX_BODIES; i++) {
+  for (int i = 0; i < s_count; i++) {
     s_bodies[i].travel = 0;
     lx[i] = s_bodies[i].px;
     ly[i] = s_bodies[i].py;
@@ -306,7 +310,7 @@ static int32_t try_seed(uint32_t seed) {
   s_last_move = 0;
   for (int k = 0; k < STEPS; k++) {
     sim_step();
-    for (int i = 0; i < MAX_BODIES; i++) {
+    for (int i = 0; i < s_count; i++) {
       Body *b = &s_bodies[i];
       int32_t d = len_q8(b->px - lx[i], b->py - ly[i]);
       if (d > 0) s_last_move = k + 1;
@@ -316,11 +320,12 @@ static int32_t try_seed(uint32_t seed) {
     }
   }
   int32_t score = 0;
-  for (int i = 0; i < MAX_BODIES; i++) {
+  for (int i = 0; i < s_count; i++) {
     Body *b = &s_bodies[i];
     b->end_x = b->px;
     b->end_y = b->py;
-    int32_t min_travel = (b->die->type == DIE_TENS || b->die->type == DIE_ONES)
+    int32_t min_travel = (s_count == 1 || b->die->type == DIE_TENS ||
+                          b->die->type == DIE_ONES)
                        ? MIN_TRAVEL_MINUTE : MIN_TRAVEL_HOUR;
     int32_t short_by = min_travel - b->travel / POS_SCALE;
     if (short_by > 0) score += 4096 + short_by * 64;
@@ -336,12 +341,12 @@ static int32_t try_seed(uint32_t seed) {
 /* Advances the raw sim one step and the bent, rolled playback with it. */
 static void play_step(void) {
   int32_t old_x[MAX_BODIES], old_y[MAX_BODIES];
-  for (int i = 0; i < MAX_BODIES; i++) {
+  for (int i = 0; i < s_count; i++) {
     old_x[i] = s_bodies[i].px;
     old_y[i] = s_bodies[i].py;
   }
   sim_step();
-  for (int i = 0; i < MAX_BODIES; i++) {
+  for (int i = 0; i < s_count; i++) {
     Body *b = &s_bodies[i];
     b->walked += len_q8(b->px - old_x[i], b->py - old_y[i]);
     int32_t frac = (b->travel > 0)
@@ -377,7 +382,7 @@ static void play_step(void) {
 
 static void play_reset(void) {
   sim_reset(s_seed);
-  for (int i = 0; i < MAX_BODIES; i++) {
+  for (int i = 0; i < s_count; i++) {
     Body *b = &s_bodies[i];
     b->walked = 0;
     b->shown_x = b->px;
@@ -418,7 +423,7 @@ static void plan(void) {
    * correction that lands each die on its face. */
   play_reset();
   for (int k = 0; k < s_steps_total; k++) play_step();
-  for (int i = 0; i < MAX_BODIES; i++) {
+  for (int i = 0; i < s_count; i++) {
     Body *b = &s_bodies[i];
     DieMat target, roll_t, need;
     dice3d_rest_pose(b->die->type, b->die->value, &target);
@@ -445,7 +450,7 @@ static int32_t flight_amount(const Body *b) {
 }
 
 static void apply_frame(void) {
-  for (int i = 0; i < MAX_BODIES; i++) {
+  for (int i = 0; i < s_count; i++) {
     Body *b = &s_bodies[i];
     b->die->radius = (int16_t)(b->home_r
                    - ((b->home_r - b->fly_r) * flight_amount(b) + 512) / 1024);
@@ -469,7 +474,7 @@ static void anim_update(Animation *anim, AnimationProgress p) {
 
 static void anim_teardown(Animation *anim) {
   (void)anim;
-  for (int i = 0; i < MAX_BODIES; i++) {
+  for (int i = 0; i < s_count; i++) {
     Body *b = &s_bodies[i];
     b->die->center = GPoint(b->home_x, b->home_y);
     b->die->radius = b->home_r;
@@ -492,9 +497,12 @@ void physics_init(Layer *stage_layer, Die *hour, Die *tens, Die *ones,
   s_stage_layer = stage_layer;
   s_tray        = tray_bounds;
   s_round       = round_tray;
-  Die *dice[MAX_BODIES] = { hour, tens, ones };
+  s_time_dice[0] = hour;
+  s_time_dice[1] = tens;
+  s_time_dice[2] = ones;
+  s_count = MAX_BODIES;
   for (int i = 0; i < MAX_BODIES; i++) {
-    s_bodies[i] = (Body){ .die = dice[i] };
+    s_bodies[i] = (Body){ .die = s_time_dice[i] };
   }
   if (!s_seeded) {
     srand((unsigned)time(NULL));
@@ -510,12 +518,16 @@ void physics_deinit(void) {
   }
 }
 
-void physics_throw(int16_t hour_value, int16_t tens_value, int16_t ones_value) {
+/* Throws the first `count` bodies' dice; they settle on `values`. */
+static void start_throw(Die **dice, const int16_t *values, int count) {
+  /* An earlier throw is torn down with its own body count. */
   if (s_anim) animation_unschedule(s_anim);
+  s_anim = NULL;
 
-  int16_t values[MAX_BODIES] = { hour_value, tens_value, ones_value };
-  for (int i = 0; i < MAX_BODIES; i++) {
+  s_count = count;
+  for (int i = 0; i < s_count; i++) {
     Body *b = &s_bodies[i];
+    b->die = dice[i];
     /* Home is wherever the die rests now: face.c may have re-created
      * the hour die (12h <-> 24h) since init. */
     b->home_x = b->die->center.x;
@@ -531,8 +543,8 @@ void physics_throw(int16_t hour_value, int16_t tens_value, int16_t ones_value) {
 
   Animation *anim = animation_create();
   if (!anim) {
-    APP_LOG(APP_LOG_LEVEL_ERROR, "physics_throw: animation_create failed");
-    for (int i = 0; i < MAX_BODIES; i++) {
+    APP_LOG(APP_LOG_LEVEL_ERROR, "physics: animation_create failed");
+    for (int i = 0; i < s_count; i++) {
       s_bodies[i].die->center = GPoint(s_bodies[i].home_x, s_bodies[i].home_y);
       die_set_value(s_bodies[i].die, values[i]);
     }
@@ -544,6 +556,15 @@ void physics_throw(int16_t hour_value, int16_t tens_value, int16_t ones_value) {
   animation_set_curve(anim, AnimationCurveLinear);
   s_anim = anim;
   animation_schedule(anim);
+}
+
+void physics_throw(int16_t hour_value, int16_t tens_value, int16_t ones_value) {
+  int16_t values[MAX_BODIES] = { hour_value, tens_value, ones_value };
+  start_throw(s_time_dice, values, MAX_BODIES);
+}
+
+void physics_throw_one(Die *die, int16_t value) {
+  start_throw(&die, &value, 1);
 }
 
 bool physics_is_active(void) {

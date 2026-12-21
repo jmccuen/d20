@@ -65,8 +65,8 @@ module.exports = [
         ]
       },
       {
-        type: 'toggle', messageKey: 'ROLL_ON_SHAKE', label: 'Also throw when I shake my wrist', defaultValue: true,
-        description: 'Tap the watch three times quickly to roll a D20: the result shows for a moment, then the dice roll back to the time.'
+        type: 'toggle', messageKey: 'ROLL_ON_SHAKE', label: 'Roll a D20 when I flick my wrist', defaultValue: true,
+        description: 'A random D20 roll for the table: the result shows for a moment, then the dice roll back to the time.'
       }
     ]
   },

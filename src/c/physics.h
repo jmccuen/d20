@@ -27,6 +27,10 @@ void physics_deinit(void);
  * positions they had when physics_init ran. */
 void physics_throw(int16_t hour_value, int16_t tens_value, int16_t ones_value);
 
+/* Throws one die alone across the tray (the free D20 roll); it settles
+ * on `value`, back where it was. The die must outlive the throw. */
+void physics_throw_one(Die *die, int16_t value);
+
 /* True while a throw is in progress. physics owns the dice's position
  * and orientation for that time. */
 bool physics_is_active(void);

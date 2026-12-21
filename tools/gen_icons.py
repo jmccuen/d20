@@ -10,7 +10,7 @@ Writes into resources/:
   scene/campfire.png                 34x44 burnt-out campfire (the camp left
                                      this morning); last night's sleep is
                                      written in its smoke
-  scene/bonfire.png                  5 frames of 36x40: the lit campfire at
+  scene/bonfire.png                  5 frames of 44x46: the lit campfire at
                                      the end of the trail, one flame per 20%
                                      of battery; the percentage is written
                                      in the flame
@@ -219,13 +219,13 @@ STONE, LSTONE = rgb(0x555555), rgb(0xAAAAAA)
 
 # The camp at the end of the trail: a lit campfire whose flame is the
 # battery, one look per 20%, each big enough to carry the percentage.
-BW, BH = 36, 40
+BW, BH = 44, 46
 BONFIRES = [  # (tip, half width, layers), lowest battery first
-    (17, 10.5, [(0, 1, DRED, K), (0.40, .60, RED, RED)]),                     # 0-19
-    (13, 11.5, [(0, 1, RED, DRED), (0.28, .74, DORA, DORA)]),                 # 20-39
-    (9,  12.5, [(0, 1, DORA, DRED), (0.20, .80, ORA, ORA)]),                  # 40-59
-    (5,  13.0, [(0, 1, DORA, DRED), (0.16, .84, ORA, ORA), (0.30, .68, YEL, YEL)]),  # 60-79
-    (0,  13.5, [(0, 1, DORA, DRED), (0.16, .84, ORA, ORA), (0.30, .70, YEL, YEL),
+    (20, 14.0, [(0, 1, DRED, K), (0.40, .60, RED, RED)]),                     # 0-19
+    (15, 14.5, [(0, 1, RED, DRED), (0.28, .74, DORA, DORA)]),                 # 20-39
+    (10, 15.5, [(0, 1, DORA, DRED), (0.20, .80, ORA, ORA)]),                  # 40-59
+    (5,  16.0, [(0, 1, DORA, DRED), (0.16, .84, ORA, ORA), (0.30, .68, YEL, YEL)]),  # 60-79
+    (0,  16.5, [(0, 1, DORA, DRED), (0.16, .84, ORA, ORA), (0.30, .70, YEL, YEL),
                 (0.42, .56, PALE, PALE)]),                                     # 80-100
 ]
 
@@ -253,12 +253,12 @@ def bonfires():
         f = Image.new("RGBA", (BW, BH), CLEAR)
         if i >= 3:                                   # side tongues on a big fire
             tongues = [(0, 1, DORA, DRED), (0.25, .6, ORA, ORA)]
-            f.alpha_composite(layered_flame(BW, BH, tip + 10, 32, 6.5, tongues, 8.5, lean=-2))
-            f.alpha_composite(layered_flame(BW, BH, tip + 8, 32, 6.5, tongues, 27.5, lean=2))
-        f.alpha_composite(layered_flame(BW, BH, tip, 33, hw, layers, BW / 2))
-        f.alpha_composite(camp_log(BW, BH, 5, 37, 31, 31, BROWN, DBROWN))
-        f.alpha_composite(camp_log(BW, BH, 5, 31, 31, 37, BROWN, DBROWN))
-        camp_stones(f, BW, BH, (3, 11, 19, 27), 37)
+            f.alpha_composite(layered_flame(BW, BH, tip + 12, 38, 8, tongues, 10.5, lean=-2))
+            f.alpha_composite(layered_flame(BW, BH, tip + 10, 38, 8, tongues, 33.5, lean=2))
+        f.alpha_composite(layered_flame(BW, BH, tip, 39, hw, layers, BW / 2))
+        f.alpha_composite(camp_log(BW, BH, 6, 43, 38, 36, BROWN, DBROWN))
+        f.alpha_composite(camp_log(BW, BH, 6, 36, 38, 43, BROWN, DBROWN))
+        camp_stones(f, BW, BH, (3, 11, 19, 27, 35), 43)
         sheet.alpha_composite(f, (BW * i, 0))
     return sheet
 

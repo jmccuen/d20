@@ -11,11 +11,10 @@
  * Animations:
  *   - Hour change   -> TUMBLE_QUICK on the hour die
  *   - Minute change -> TUMBLE_SHAKE on whichever minute die changed
- *   - Tap / shake   -> physics_throw: all three dice thrown across the tray
- *                      (if "roll on shake" is on)
- *   - Triple tap    -> a free D20 roll: one big D20 alone in the tray rolls
- *                      a random 1..20, holds, then the dice are thrown back
- *                      to the time
+ *   - Wrist flick   -> a free D20 roll: one big D20 is thrown across the
+ *                      tray alone for a random 1..20, holds, then the dice
+ *                      are thrown back to the time (if "roll on shake" is
+ *                      on)
  *   - Auto roll     -> a throw instead of the tumbles, every hour or every
  *                      minute, per the AUTO_ROLL setting
  *   - journey.c owns its own walk animation for step/sleep updates.
@@ -132,7 +131,7 @@ static void layout_build(GRect screen) {
   j->camp   = GPoint(R(32), R(174));
   j->fire   = GPoint(R(216), R(198));
   j->walk_t0 = 1150;     j->walk_t1 = 7400;
-  j->flag_dx = -R(15);   j->flag_rise = R(10);
+  j->flag_dx = -R(19);   j->flag_rise = R(10);
   j->flag_dir = -1;      j->flag_small = true;
   j->glow_clip   = screen;
   j->glow_hole_c = GPoint(L->stage.origin.x + R(70), L->stage.origin.y + R(70));
@@ -172,12 +171,12 @@ static void layout_build(GRect screen) {
 
   JourneyGeom *j = &L->journey;
   j->camp     = GPoint(34, 75);
-  j->fire     = GPoint(168, 75);
-  j->trail_x0 = 54;   j->trail_x1 = 150;
+  j->fire     = GPoint(169, 75);
+  j->trail_x0 = 54;   j->trail_x1 = 146;
   j->mid = 66;        j->amp = 6;
   j->period = 64;     j->low_x = 102;
   j->walk_t0 = 1300;  j->walk_t1 = 8300;
-  j->flag_dx = 13;    j->flag_rise = 62;  j->flag_dir = -1;
+  j->flag_dx = 16;    j->flag_rise = 62;  j->flag_dir = -1;
   j->glow_clip = GRect(L->panel.origin.x + 1, L->panel.origin.y + 1,
                        L->panel.size.w - 2, L->panel.size.h - 2);
   j->ink   = THEME_INK;
@@ -201,16 +200,12 @@ static TumbleHandle s_hour_tumble;
 static TumbleHandle s_tens_tumble;
 static TumbleHandle s_ones_tumble;
 
-/* The free D20 roll (triple tap): while s_spot is set the tray shows
+/* The free D20 roll (wrist flick): while s_spot is set the tray shows
  * only s_spot_die, and the clock leaves the time dice alone. */
-#define TRIPLE_TAP_MS   1500   /* three taps within this */
-#define SPOT_SHOW_MS    4200   /* the roll (1.4 s) plus the hold */
+#define SPOT_SHOW_MS    4500   /* the throw (about 1.2 s) plus the hold */
 static bool         s_spot;
 static Die          s_spot_die;
-static TumbleHandle s_spot_tumble;
 static AppTimer    *s_spot_timer;
-static uint32_t     s_tap_first_ms;
-static uint8_t      s_tap_count;
 
 /* False during the initial state push from main.c so the dice snap into
  * their first values without an animation. Flipped to true at the end of
@@ -460,7 +455,6 @@ void face_init(Window *window) {
   tumble_init(&s_hour_tumble, &s_hour_die, s_dice_layer);
   tumble_init(&s_tens_tumble, &s_tens_die, s_dice_layer);
   tumble_init(&s_ones_tumble, &s_ones_die, s_dice_layer);
-  tumble_init(&s_spot_tumble, &s_spot_die, s_dice_layer);
 
   physics_init(s_dice_layer, &s_hour_die, &s_tens_die, &s_ones_die,
                s_lay.felt, s_lay.round_tray);
@@ -490,7 +484,6 @@ void face_deinit(void) {
     app_timer_cancel(s_spot_timer);
     s_spot_timer = NULL;
   }
-  tumble_cancel(&s_spot_tumble);
   journey_deinit();
   widgets_deinit();
   physics_deinit();
@@ -615,53 +608,34 @@ void face_on_health(HealthEventType event) {
 static void spot_done(void *context) {
   (void)context;
   s_spot_timer = NULL;
-  tumble_cancel(&s_spot_tumble);
+  physics_cancel();
   s_spot = false;
   time_t now = time(NULL);
   throw_dice(localtime(&now));
 }
 
-static void spot_start(void) {
-  physics_cancel();
-  tumble_cancel(&s_hour_tumble);
-  tumble_cancel(&s_tens_tumble);
-  tumble_cancel(&s_ones_tumble);
-
-  /* Start on a different face so the die always has somewhere to roll. */
-  int16_t result = (int16_t)(1 + rand() % 20);
-  int16_t from   = (int16_t)(1 + (result + 9) % 20);
-  die_init(&s_spot_die, DIE_D20, s_lay.spot_c, s_lay.spot_r, from);
-  s_spot = true;
-  tumble_start(&s_spot_tumble, TUMBLE_ROLL, result);
-  s_spot_timer = app_timer_register(SPOT_SHOW_MS, spot_done, NULL);
-}
-
+/* A wrist flick throws one big D20 alone across the tray for a random
+ * 1..20. The time dice are hidden until the result has been shown; they
+ * keep rolling on the clock as the auto-roll setting says. A flick while
+ * the D20 is out throws it again. */
 void face_on_tap(AccelAxisType axis, int32_t direction) {
-  if (!s_warm || s_spot) return;
-
-  /* Three taps in quick succession roll a free D20, whatever the first
-   * tap started. */
-  time_t sec;
-  uint16_t ms;
-  time_ms(&sec, &ms);
-  uint32_t now_ms = (uint32_t)sec * 1000 + ms;
-  if (s_tap_count == 0 || now_ms - s_tap_first_ms > TRIPLE_TAP_MS) {
-    s_tap_first_ms = now_ms;
-    s_tap_count = 0;
-  }
-  if (++s_tap_count >= 3) {
-    s_tap_count = 0;
-    spot_start();
-    return;
-  }
-
+  (void)axis; (void)direction;
+  if (!s_warm) return;
   if (!settings_get()->roll_on_shake) return;
-  if (physics_is_active()) return;  /* let an in-flight throw finish */
 
-  /* Time-sampling rule: snapshot the wall clock once; all three dice
-   * settle on this exact time. */
-  time_t now = time(NULL);
-  throw_dice(localtime(&now));
+  physics_cancel();
+  if (!s_spot) {
+    tumble_cancel(&s_hour_tumble);
+    tumble_cancel(&s_tens_tumble);
+    tumble_cancel(&s_ones_tumble);
+    die_init(&s_spot_die, DIE_D20, s_lay.spot_c, s_lay.spot_r,
+             (int16_t)(1 + rand() % 20));
+    s_spot = true;
+  }
+  physics_throw_one(&s_spot_die, (int16_t)(1 + rand() % 20));
+
+  if (s_spot_timer) app_timer_cancel(s_spot_timer);
+  s_spot_timer = app_timer_register(SPOT_SHOW_MS, spot_done, NULL);
 }
 
 void face_on_bluetooth(bool connected) {

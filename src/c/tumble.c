@@ -18,7 +18,6 @@
 #include "tumble.h"
 #include "dice3d.h"
 
-#define DUR_ROLL_MS   1400
 #define DUR_QUICK_MS  700
 #define DUR_SHAKE_MS  260
 
@@ -77,7 +76,6 @@ void tumble_start(TumbleHandle *h, TumbleKind kind, int16_t target_value) {
   dice3d_rest_pose(die->type, target_value, &h->target_pose);
   dice3d_delta(&from, &h->target_pose, h->axis, &h->angle);
   if (kind == TUMBLE_QUICK) h->angle += TRIG_MAX_ANGLE;
-  if (kind == TUMBLE_ROLL)  h->angle += 2 * TRIG_MAX_ANGLE;
 
   Animation *anim = animation_create();
   if (!anim) {
@@ -98,7 +96,6 @@ void tumble_start(TumbleHandle *h, TumbleKind kind, int16_t target_value) {
     .stopped = NULL,
   }, h);
   animation_set_duration(anim,
-    (kind == TUMBLE_ROLL) ? DUR_ROLL_MS :
     (kind == TUMBLE_QUICK) ? DUR_QUICK_MS : DUR_SHAKE_MS);
   animation_set_curve(anim, AnimationCurveEaseInOut);
 

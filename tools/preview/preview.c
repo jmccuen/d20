@@ -43,8 +43,8 @@ static void hour_mode(const char *m) {
   face_on_settings(mock_dict(1, k, v));
 }
 
-/* A single tap, long after any earlier one (three quick taps roll a D20). */
-static void tap(void) { g_now_ms += 10000; face_on_tap(0, 0); }
+/* A wrist flick: the free D20 roll. */
+static void tap(void) { face_on_tap(0, 0); }
 
 static void settle(void) { while (mock_anim_step(33)) {} }
 
@@ -77,27 +77,33 @@ static void scene(const Scene *c) {
   settle();
 }
 
+/* A minute passes with "throw every minute" on: the time dice are thrown. */
 static void store_roll(const char *asset, const char *theme, const char *fam,
                        const char *temp, const char *dist, const Scene *c, unsigned seed) {
+  uint32_t k[] = { MESSAGE_KEY_AUTO_ROLL };
+  const char *minute[] = { "2" }, *never[] = { "0" };
   settings(theme, "0", fam, temp, dist);
   scene(c);
+  face_on_settings(mock_dict(1, k, minute));
   srand(seed);
   begin(asset);
   hold(900);
-  tap();
+  set_time(c->h, c->m + 1);
+  face_on_tick(&g_tm, MINUTE_UNIT);
   play();
   hold(1600);
+  face_on_settings(mock_dict(1, k, never));
 }
 
-/* Triple tap: a free D20 roll, the hold, then the throw back to the time. */
+/* Wrist flick: the free D20 thrown across the tray, the hold, then the
+ * throw back to the time. */
 static void store_d20(const char *asset, const char *theme, const Scene *c, unsigned seed) {
   settings(theme, "0", "0", "0", "0");
   scene(c);
   srand(seed);
   begin(asset);
   hold(700);
-  g_now_ms += 10000;
-  for (int i = 0; i < 3; i++) { g_now_ms += 250; face_on_tap(0, 0); }
+  tap();
   play();
   hold(1800);
   mock_fire_timers();
@@ -182,6 +188,8 @@ int main(int argc, char **argv) {
     tap();
     int i = 0; char n[16];
     do { sprintf(n, "t%03d", i++); frame(n); } while (mock_anim_step(33));
+    mock_fire_timers();   /* the D20 has been shown: back to the time */
+    do { sprintf(n, "t%03d", i++); frame(n); } while (mock_anim_step(33));
     sprintf(n, "t%03d", i++); frame(n);
   } else if (!strcmp(mode, "store")) {
     /*                     mon day  h   m  steps batt temp icon  hr sleep */
@@ -224,17 +232,20 @@ int main(int argc, char **argv) {
     const char *v1[] = { "0", "1" }, *v2[] = { "2", "1" }, *v3[] = { "1", "0" };
     face_on_settings(mock_dict(2, k, v1));
     set_time(10, 26); face_on_tick(&g_tm, MINUTE_UNIT); FRAMES("never: minute tick (tumble)");
-    tap();                                  FRAMES("never: shake on (throw)");
+    tap();                                  FRAMES("flick on: flick (D20 throw)");
+    mock_fire_timers();                     FRAMES("  ...then back to the time (throw)");
     face_on_settings(mock_dict(2, k, v2));
     set_time(10, 27); face_on_tick(&g_tm, MINUTE_UNIT); FRAMES("minute: minute tick (throw)");
     face_on_settings(mock_dict(2, k, v3));
     set_time(10, 28); face_on_tick(&g_tm, MINUTE_UNIT); FRAMES("hour: minute tick (tumble)");
     set_time(11, 0); face_on_tick(&g_tm, MINUTE_UNIT | HOUR_UNIT); FRAMES("hour: hour tick (throw)");
-    tap();                                  FRAMES("shake off: tap (nothing)");
+    tap();                                  FRAMES("flick off: flick (nothing)");
   } else if (!strcmp(mode, "throw24")) {
     hour_mode("2"); set_time(22, 47); face_on_tick(&g_tm, MINUTE_UNIT | HOUR_UNIT); settle();
     tap();
     int i = 0; char n[16];
+    do { sprintf(n, "t%03d", i++); frame(n); } while (mock_anim_step(33));
+    mock_fire_timers();   /* the D20 has been shown: back to the time */
     do { sprintf(n, "t%03d", i++); frame(n); } while (mock_anim_step(33));
     sprintf(n, "t%03d", i++); frame(n);
   } else if (!strcmp(mode, "tick")) {
