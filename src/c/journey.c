@@ -25,6 +25,7 @@
 
 /* Walk frames advance every this many px of travel. */
 #define STRIDE_PX          5
+#define WALK_MIN_PX        4   /* shortest walk worth animating */
 
 /* Sprite sizes from tools/gen_icons.py. */
 #define CAMP_H            44
@@ -62,6 +63,18 @@ static GBitmap *s_walk[3];
 static GBitmap *s_camp;
 static GBitmap *s_fire_sheet;
 static GBitmap *s_fire[FIRE_STATES];
+
+/* Idle and three walk frames per adventurer, in the order of the
+ * Adventurer enum in settings.h. Only the chosen one is loaded. */
+static const uint32_t s_who_res[][4] = {
+  { RESOURCE_ID_IMAGE_MAGE_IDLE, RESOURCE_ID_IMAGE_MAGE_WALK_1, RESOURCE_ID_IMAGE_MAGE_WALK_2, RESOURCE_ID_IMAGE_MAGE_WALK_3 },
+  { RESOURCE_ID_IMAGE_FIGHTER_IDLE, RESOURCE_ID_IMAGE_FIGHTER_WALK_1, RESOURCE_ID_IMAGE_FIGHTER_WALK_2, RESOURCE_ID_IMAGE_FIGHTER_WALK_3 },
+  { RESOURCE_ID_IMAGE_RANGER_IDLE, RESOURCE_ID_IMAGE_RANGER_WALK_1, RESOURCE_ID_IMAGE_RANGER_WALK_2, RESOURCE_ID_IMAGE_RANGER_WALK_3 },
+  { RESOURCE_ID_IMAGE_ROGUE_IDLE, RESOURCE_ID_IMAGE_ROGUE_WALK_1, RESOURCE_ID_IMAGE_ROGUE_WALK_2, RESOURCE_ID_IMAGE_ROGUE_WALK_3 },
+  { RESOURCE_ID_IMAGE_CLERIC_IDLE, RESOURCE_ID_IMAGE_CLERIC_WALK_1, RESOURCE_ID_IMAGE_CLERIC_WALK_2, RESOURCE_ID_IMAGE_CLERIC_WALK_3 },
+  { RESOURCE_ID_IMAGE_BARD_IDLE, RESOURCE_ID_IMAGE_BARD_WALK_1, RESOURCE_ID_IMAGE_BARD_WALK_2, RESOURCE_ID_IMAGE_BARD_WALK_3 },
+};
+static int s_who = -1;
 
 /* --- Slide animation ---------------------------------------------------- */
 
@@ -111,9 +124,26 @@ static int32_t step_target(void) {
   return (int32_t)((int64_t)c * TRAIL_MAX / s_j.goal);
 }
 
-static void retarget(uint32_t duration_ms) {
+static int16_t trail_length(const JourneyGeom *g);
+
+/* How far the adventurer would walk to reach progress `t`, in pixels. */
+static int32_t walk_px(int32_t t) {
+  const JourneyGeom *g = &s_j.g;
+  int32_t d = t - s_j.p_current;
+  if (d < 0) d = -d;
+  return (int32_t)trail_length(g) * (g->walk_t1 - g->walk_t0) / TRAIL_MAX
+         * d / TRAIL_MAX;
+}
+
+/* `force`: walk there however short the way. Otherwise steps are saved
+ * up until they are worth a few pixels: every walk is a second of
+ * full-screen frames, and a day of step updates would be hundreds of
+ * them, each moving the adventurer by a fraction of a pixel. The ends of
+ * the trail are always reached. */
+static void retarget(uint32_t duration_ms, bool force) {
   int32_t t = s_j.sleeping ? 0 : step_target();
   if (t == s_j.p_target) return;
+  if (!force && t != 0 && t != TRAIL_MAX && walk_px(t) < WALK_MIN_PX) return;
   s_j.p_target = t;
   start_slide(duration_ms);
 }
@@ -125,10 +155,8 @@ void journey_init(Layer *layer, int32_t step_goal) {
   s_j.goal  = step_goal > 0 ? step_goal : 10000;
   s_j.battery = 100;
 
-  s_idle    = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_MAGE_IDLE);
-  s_walk[0] = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_MAGE_WALK_1);
-  s_walk[1] = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_MAGE_WALK_2);
-  s_walk[2] = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_MAGE_WALK_3);
+  s_who = -1;
+  journey_set_adventurer(0);
   s_camp    = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_CAMPFIRE);
   s_fire_sheet = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BONFIRE);
   for (int i = 0; i < FIRE_STATES; i++) {
@@ -149,10 +177,23 @@ void journey_deinit(void) {
     if (s_fire[i]) { gbitmap_destroy(s_fire[i]); s_fire[i] = NULL; }
   }
   if (s_fire_sheet) { gbitmap_destroy(s_fire_sheet); s_fire_sheet = NULL; }
+  s_who = -1;
   GBitmap **all[] = { &s_idle, &s_walk[0], &s_walk[1], &s_walk[2], &s_camp };
   for (unsigned i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
     if (*all[i]) { gbitmap_destroy(*all[i]); *all[i] = NULL; }
   }
+}
+
+void journey_set_adventurer(uint8_t who) {
+  if (who >= sizeof(s_who_res) / sizeof(s_who_res[0])) who = 0;
+  if (who == s_who) return;
+  s_who = who;
+  GBitmap **slot[4] = { &s_idle, &s_walk[0], &s_walk[1], &s_walk[2] };
+  for (int i = 0; i < 4; i++) {
+    if (*slot[i]) gbitmap_destroy(*slot[i]);
+    *slot[i] = gbitmap_create_with_resource(s_who_res[who][i]);
+  }
+  if (s_j.layer) layer_mark_dirty(s_j.layer);
 }
 
 void journey_set_geometry(const JourneyGeom *geom) {
@@ -162,19 +203,19 @@ void journey_set_geometry(const JourneyGeom *geom) {
 void journey_set_steps(int32_t steps) {
   if (steps == s_j.steps) return;
   s_j.steps = steps;
-  if (!s_j.sleeping) retarget(SLIDE_STEP_MS);
+  if (!s_j.sleeping) retarget(SLIDE_STEP_MS, false);
 }
 
 void journey_set_goal(int32_t goal) {
   if (goal <= 0 || goal == s_j.goal) return;
   s_j.goal = goal;
-  if (!s_j.sleeping) retarget(SLIDE_STEP_MS);
+  if (!s_j.sleeping) retarget(SLIDE_STEP_MS, false);
 }
 
 void journey_set_sleeping(bool sleeping) {
   if (sleeping == s_j.sleeping) return;
   s_j.sleeping = sleeping;
-  retarget(SLIDE_SLEEP_MS);
+  retarget(SLIDE_SLEEP_MS, true);
 }
 
 void journey_set_sleep_seconds(int32_t seconds) {
@@ -239,30 +280,65 @@ static int32_t walker_t(const JourneyGeom *g) {
   return g->walk_t0 + (int32_t)(g->walk_t1 - g->walk_t0) * s_j.p_current / TRAIL_MAX;
 }
 
+/* floor(sqrt(n)) for the small radii used here. */
+static int16_t isqrt16(int32_t n) {
+  int16_t r = 0;
+  while ((int32_t)(r + 1) * (r + 1) <= n) r++;
+  return r;
+}
+
 void journey_draw_glow(GContext *ctx) {
   const JourneyGeom *g = &s_j.g;
   GPoint c = GPoint(g->fire.x, g->fire.y - 20);
   /* Firelight: solid near the flame, a dithered fringe beyond it; both
-   * shrink as the battery drops, so a dying fire lights almost nothing. */
+   * shrink as the battery drops, so a dying fire lights almost nothing.
+   * This runs on every frame of every animation, so the solid core is
+   * drawn as one or two lines per row and only the fringe pixel by
+   * pixel. */
   int16_t outer = 16 + s_j.battery * 19 / 100;
   int16_t inner = outer * 12 / 20;
   int32_t o2 = (int32_t)outer * outer, i2 = (int32_t)inner * inner;
   GRect k = g->glow_clip;
+  int16_t kx0 = k.origin.x, kx1 = k.origin.x + k.size.w - 1;
+  int32_t h2 = (int32_t)g->glow_hole_r * g->glow_hole_r;
   graphics_context_set_stroke_color(ctx, theme_color(g->glow));
+  graphics_context_set_stroke_width(ctx, 1);
   for (int16_t dy = -outer; dy <= outer; dy++) {
     int16_t y = c.y + dy;
     if (y < k.origin.y || y >= k.origin.y + k.size.h) continue;
-    for (int16_t dx = -outer; dx <= outer; dx++) {
+    int16_t wo = isqrt16(o2 - (int32_t)dy * dy);
+    int16_t wi = (int32_t)dy * dy <= i2 ? isqrt16(i2 - (int32_t)dy * dy) : -1;
+
+    /* The part of this row inside the hole (the round tray), if any. */
+    int16_t hx0 = 1, hx1 = 0;
+    int32_t hy = y - g->glow_hole_c.y;
+    if (g->glow_hole_r > 0 && hy * hy <= h2) {
+      int16_t hw = isqrt16(h2 - hy * hy);
+      hx0 = g->glow_hole_c.x - hw;
+      hx1 = g->glow_hole_c.x + hw;
+    }
+
+    /* Fringe: every other pixel, outside the core. */
+    for (int16_t dx = -wo; dx <= wo; dx++) {
+      if (dx >= -wi && dx <= wi) { dx = wi; continue; }
       int16_t x = c.x + dx;
-      if (x < k.origin.x || x >= k.origin.x + k.size.w) continue;
-      int32_t d2 = (int32_t)dx * dx + (int32_t)dy * dy;
-      if (d2 > o2) continue;
-      if (g->glow_hole_r > 0) {
-        int32_t hx = x - g->glow_hole_c.x, hy = y - g->glow_hole_c.y;
-        if (hx * hx + hy * hy <= (int32_t)g->glow_hole_r * g->glow_hole_r) continue;
-      }
-      if (d2 > i2 && ((x + y) & 1)) continue;
+      if (x < kx0 || x > kx1 || ((x + y) & 1)) continue;
+      if (x >= hx0 && x <= hx1) continue;
       graphics_draw_pixel(ctx, GPoint(x, y));
+    }
+
+    /* Core: one line, or the two pieces either side of the hole. */
+    if (wi < 0) continue;
+    int16_t x0 = c.x - wi, x1 = c.x + wi;
+    if (x0 < kx0) x0 = kx0;
+    if (x1 > kx1) x1 = kx1;
+    if (hx0 > hx1) {
+      if (x0 <= x1) graphics_draw_line(ctx, GPoint(x0, y), GPoint(x1, y));
+    } else {
+      int16_t a1 = x1 < hx0 - 1 ? x1 : hx0 - 1;
+      int16_t b0 = x0 > hx1 + 1 ? x0 : hx1 + 1;
+      if (x0 <= a1) graphics_draw_line(ctx, GPoint(x0, y), GPoint(a1, y));
+      if (b0 <= x1) graphics_draw_line(ctx, GPoint(b0, y), GPoint(x1, y));
     }
   }
 }

@@ -100,6 +100,9 @@ static void store_roll(const char *asset, const char *theme, const char *fam,
 static void store_d20(const char *asset, const char *theme, const Scene *c, unsigned seed) {
   settings(theme, "0", "0", "0", "0");
   scene(c);
+  uint32_t k[] = { MESSAGE_KEY_FLICK_D20 };
+  const char *on[] = { "1" }, *off[] = { "0" };
+  face_on_settings(mock_dict(1, k, on));
   srand(seed);
   begin(asset);
   hold(700);
@@ -109,6 +112,7 @@ static void store_d20(const char *asset, const char *theme, const Scene *c, unsi
   mock_fire_timers();
   play();
   hold(1200);
+  face_on_settings(mock_dict(1, k, off));
 }
 
 static void store_day(void) {
@@ -188,8 +192,6 @@ int main(int argc, char **argv) {
     tap();
     int i = 0; char n[16];
     do { sprintf(n, "t%03d", i++); frame(n); } while (mock_anim_step(33));
-    mock_fire_timers();   /* the D20 has been shown: back to the time */
-    do { sprintf(n, "t%03d", i++); frame(n); } while (mock_anim_step(33));
     sprintf(n, "t%03d", i++); frame(n);
   } else if (!strcmp(mode, "store")) {
     /*                     mon day  h   m  steps batt temp icon  hr sleep */
@@ -223,6 +225,19 @@ int main(int argc, char **argv) {
       face_on_settings(mock_dict(1, k, on));
       store_still("still_d20_12h", "2", "0", "2", "0", "0", &dusk);
       face_on_settings(mock_dict(1, k, off)); }
+    { /* the party: one still per adventurer */
+      static const char *who[] = { "1", "2", "3", "4", "5" };
+      static const char *name[] = { "still_fighter", "still_ranger", "still_rogue", "still_cleric", "still_bard" };
+      static const char *theme[] = { "0", "1", "2", "3", "0" };
+      uint32_t k[] = { MESSAGE_KEY_ADVENTURER };
+      for (int i = 0; i < 5; i++) {
+        const char *v[] = { who[i] };
+        face_on_settings(mock_dict(1, k, v));
+        store_still(name[i], theme[i], "0", "0", "0", "0", i % 2 ? &dusk : &lunch);
+      }
+      const char *mage[] = { "0" };
+      face_on_settings(mock_dict(1, k, mage));
+    }
     store_day();
   } else if (!strcmp(mode, "rollcfg")) {
     /* Settings check: prints how many animation frames each event runs. */
@@ -232,8 +247,12 @@ int main(int argc, char **argv) {
     const char *v1[] = { "0", "1" }, *v2[] = { "2", "1" }, *v3[] = { "1", "0" };
     face_on_settings(mock_dict(2, k, v1));
     set_time(10, 26); face_on_tick(&g_tm, MINUTE_UNIT); FRAMES("never: minute tick (tumble)");
-    tap();                                  FRAMES("flick on: flick (D20 throw)");
-    mock_fire_timers();                     FRAMES("  ...then back to the time (throw)");
+    tap();                                  FRAMES("flick on: flick (throw)");
+    { uint32_t kd[] = { MESSAGE_KEY_FLICK_D20 }; const char *on[] = { "1" }, *off[] = { "0" };
+      face_on_settings(mock_dict(1, kd, on));
+      tap();                                FRAMES("flick + D20 first: flick (D20 throw)");
+      mock_fire_timers();                   FRAMES("  ...then the time dice (throw)");
+      face_on_settings(mock_dict(1, kd, off)); }
     face_on_settings(mock_dict(2, k, v2));
     set_time(10, 27); face_on_tick(&g_tm, MINUTE_UNIT); FRAMES("minute: minute tick (throw)");
     face_on_settings(mock_dict(2, k, v3));
@@ -244,8 +263,6 @@ int main(int argc, char **argv) {
     hour_mode("2"); set_time(22, 47); face_on_tick(&g_tm, MINUTE_UNIT | HOUR_UNIT); settle();
     tap();
     int i = 0; char n[16];
-    do { sprintf(n, "t%03d", i++); frame(n); } while (mock_anim_step(33));
-    mock_fire_timers();   /* the D20 has been shown: back to the time */
     do { sprintf(n, "t%03d", i++); frame(n); } while (mock_anim_step(33));
     sprintf(n, "t%03d", i++); frame(n);
   } else if (!strcmp(mode, "tick")) {

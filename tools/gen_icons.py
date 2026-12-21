@@ -14,8 +14,9 @@ Writes into resources/:
                                      the end of the trail, one flame per 20%
                                      of battery; the percentage is written
                                      in the flame
-  scene/mage_*.png                   the original mage art, scaled 2x
-                                     (nearest neighbour)
+  scene/<class>_*.png                the adventurers (mage, fighter, ranger,
+                                     rogue, cleric, bard), scaled 2x from
+                                     resources/<class>/ (nearest neighbour)
 
 Icons are rasterised from simple shapes: a pixel is inside or outside,
 inside pixels touching the outside get the outline colour. Every colour
@@ -309,8 +310,11 @@ def main():
     save(sky_frames(), "scene/sky.png")
     save(campfire(), "scene/campfire.png")
     save(bonfires(), "scene/bonfire.png")
-    for n in ("idle_1", "walk_1", "walk_2", "walk_3"):
-        scale2(f"mage/{n}.png", f"scene/mage_{n}.png")
+    # The adventurers: the hand-drawn mage and the classes drafted from it
+    # by gen_adventurers.py, all doubled.
+    for who in ("mage", "fighter", "ranger", "rogue", "cleric", "bard"):
+        for n in ("idle_1", "walk_1", "walk_2", "walk_3"):
+            scale2(f"{who}/{n}.png", f"scene/{who}_{n}.png")
 
 
 if __name__ == "__main__":

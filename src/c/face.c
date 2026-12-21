@@ -11,10 +11,10 @@
  * Animations:
  *   - Hour change   -> TUMBLE_QUICK on the hour die
  *   - Minute change -> TUMBLE_SHAKE on whichever minute die changed
- *   - Wrist flick   -> a free D20 roll: one big D20 is thrown across the
- *                      tray alone for a random 1..20, holds, then the dice
- *                      are thrown back to the time (if "roll on shake" is
- *                      on)
+ *   - Wrist flick   -> (if "roll on shake" is on) physics_throw: all three
+ *                      dice thrown across the tray. With "D20 first" on,
+ *                      one big D20 is thrown alone for a random 1..20
+ *                      first, holds, then the dice are thrown to the time
  *   - Auto roll     -> a throw instead of the tumbles, every hour or every
  *                      minute, per the AUTO_ROLL setting
  *   - journey.c owns its own walk animation for step/sleep updates.
@@ -398,6 +398,7 @@ static void apply_settings(void) {
   theme_set(s->theme, s->dice_style);
   widgets_apply_theme(s->familiar);
   journey_set_goal(s->step_goal);
+  journey_set_adventurer(s->adventurer);
   if (hour_die_type() != s_hour_die.type && !physics_is_active()) {
     tumble_cancel(&s_hour_tumble);
     setup_hour_die();
@@ -501,9 +502,11 @@ void face_deinit(void) {
 static void update_die(Die *die, TumbleHandle *h, TumbleKind kind,
                        int16_t value) {
   if (die->value == value) return;
-  if (s_warm) {
+  /* No rolls for a sleeper: the dice just change. */
+  if (s_warm && !s_state.sleeping) {
     tumble_start(h, kind, value);
   } else {
+    tumble_cancel(h);
     die_set_value(die, value);
     layer_mark_dirty(s_dice_layer);
   }
@@ -517,7 +520,16 @@ static void poll_health(void) {
   journey_set_steps(s_state.steps);
   journey_set_sleep_seconds(
     (int32_t)health_service_sum_today(HealthMetricSleepSeconds));
-  layer_mark_dirty(s_info_layer);
+  /* Step updates arrive every few seconds on a walk, and any dirty layer
+   * redraws the whole face: only when the banner's text changes. (The
+   * journey marks the layer itself when the scene changes.) */
+  static char shown[12];
+  char label[12];
+  format_trail(label, sizeof(label));
+  if (strcmp(label, shown) != 0) {
+    strncpy(shown, label, sizeof(shown));
+    layer_mark_dirty(s_info_layer);
+  }
 #endif
 }
 
@@ -532,7 +544,7 @@ static void throw_dice(const struct tm *tt) {
 
 /* Whether this tick gets a throw instead of the in-place tumbles. */
 static bool auto_throw(const struct tm *tt, TimeUnits units_changed) {
-  if (!s_warm || s_spot || physics_is_active()) return false;
+  if (!s_warm || s_spot || s_state.sleeping || physics_is_active()) return false;
   bool changed = s_hour_die.value != hour_value(tt) ||
                  s_tens_die.value != tt->tm_min / 10 ||
                  s_ones_die.value != tt->tm_min % 10;
@@ -581,11 +593,15 @@ void face_on_battery(BatteryChargeState s) {
 #if defined(PBL_HEALTH)
 void face_on_health(HealthEventType event) {
   switch (event) {
-    case HealthEventHeartRateUpdate:
-      s_state.heart_rate =
+    case HealthEventHeartRateUpdate: {
+      int16_t bpm =
         (int16_t)health_service_peek_current_value(HealthMetricHeartRateBPM);
-      layer_mark_dirty(s_info_layer);
+      if (bpm != s_state.heart_rate) {
+        s_state.heart_rate = bpm;
+        layer_mark_dirty(s_info_layer);
+      }
       break;
+    }
     case HealthEventSleepUpdate: {
       HealthActivityMask mask = health_service_peek_current_activities();
       s_state.sleeping = (mask & (HealthActivitySleep | HealthActivityRestfulSleep)) != 0;
@@ -614,14 +630,23 @@ static void spot_done(void *context) {
   throw_dice(localtime(&now));
 }
 
-/* A wrist flick throws one big D20 alone across the tray for a random
- * 1..20. The time dice are hidden until the result has been shown; they
+/* A wrist flick throws the dice. With "D20 first" on, that is one big
+ * D20 alone across the tray for a random 1..20. The time dice are hidden until the result has been shown; they
  * keep rolling on the clock as the auto-roll setting says. A flick while
  * the D20 is out throws it again. */
 void face_on_tap(AccelAxisType axis, int32_t direction) {
   (void)axis; (void)direction;
   if (!s_warm) return;
   if (!settings_get()->roll_on_shake) return;
+
+  if (!settings_get()->flick_d20 && !s_spot) {
+    if (physics_is_active()) return;  /* let an in-flight throw finish */
+    /* Time-sampling rule: snapshot the wall clock once; all three dice
+     * settle on this exact time. */
+    time_t now = time(NULL);
+    throw_dice(localtime(&now));
+    return;
+  }
 
   physics_cancel();
   if (!s_spot) {
@@ -645,9 +670,15 @@ void face_on_bluetooth(bool connected) {
 }
 
 void face_on_weather(int16_t temp_c, int16_t icon) {
+  uint8_t new_icon = (icon >= 0 && icon < WEATHER_COUNT) ? (uint8_t)icon
+                                                         : s_state.weather_icon;
+  /* The phone reports every half hour; mostly nothing has changed, and
+   * then there is nothing to write to flash or redraw. */
+  if (s_state.have_weather && temp_c == s_state.weather_temp_c &&
+      new_icon == s_state.weather_icon) return;
   s_state.have_weather = true;
   s_state.weather_temp_c = temp_c;
-  if (icon >= 0 && icon < WEATHER_COUNT) s_state.weather_icon = (uint8_t)icon;
+  s_state.weather_icon = new_icon;
   StoredWeather w = { .temp_c = temp_c, .icon = s_state.weather_icon };
   persist_write_data(PERSIST_WEATHER, &w, sizeof(w));
   layer_mark_dirty(s_info_layer);

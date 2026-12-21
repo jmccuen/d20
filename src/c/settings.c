@@ -39,6 +39,8 @@ static void set_defaults(Settings *s) {
   s->auto_roll  = AUTO_ROLL_NEVER;
   s->roll_on_shake = true;
   s->always_d20 = false;
+  s->flick_d20 = true;
+  s->adventurer = ADVENTURER_MAGE;
 }
 
 static void clamp(Settings *s) {
@@ -47,6 +49,7 @@ static void clamp(Settings *s) {
   if (s->temp_unit > TEMP_UNIT_F)        s->temp_unit = TEMP_UNIT_C;
   if (s->dist_unit > DIST_UNIT_MI)       s->dist_unit = DIST_UNIT_STEPS;
   if (s->familiar >= FAMILIAR_COUNT)     s->familiar = FAMILIAR_RAVEN;
+  if (s->adventurer >= ADVENTURER_COUNT) s->adventurer = ADVENTURER_MAGE;
   if (s->hour_mode > HOUR_MODE_24)       s->hour_mode = HOUR_MODE_WATCH;
   if (s->step_goal < 1000)               s->step_goal = 1000;
   if (s->step_goal > 100000)             s->step_goal = 100000;
@@ -114,6 +117,8 @@ bool settings_apply(DictionaryIterator *iter) {
   if (tuple_int(dict_find(iter, MESSAGE_KEY_AUTO_ROLL), &v))     { next.auto_roll  = (uint8_t)v; seen = true; }
   if (tuple_int(dict_find(iter, MESSAGE_KEY_ROLL_ON_SHAKE), &v)) { next.roll_on_shake = v != 0; seen = true; }
   if (tuple_int(dict_find(iter, MESSAGE_KEY_ALWAYS_D20), &v))    { next.always_d20 = v != 0; seen = true; }
+  if (tuple_int(dict_find(iter, MESSAGE_KEY_FLICK_D20), &v))     { next.flick_d20 = v != 0; seen = true; }
+  if (tuple_int(dict_find(iter, MESSAGE_KEY_ADVENTURER), &v))    { next.adventurer = (uint8_t)v; seen = true; }
   if (!seen) return false;
 
   clamp(&next);
@@ -126,7 +131,9 @@ bool settings_apply(DictionaryIterator *iter) {
       next.step_goal == s_settings.step_goal &&
       next.auto_roll == s_settings.auto_roll &&
       next.roll_on_shake == s_settings.roll_on_shake &&
-      next.always_d20 == s_settings.always_d20) {
+      next.always_d20 == s_settings.always_d20 &&
+      next.flick_d20 == s_settings.flick_d20 &&
+      next.adventurer == s_settings.adventurer) {
     return false;
   }
   s_settings = next;

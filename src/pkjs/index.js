@@ -73,7 +73,8 @@ function fetchWeather() {
     function onErr(err) {
       console.log('geolocation error: ' + err.message);
     },
-    { timeout: 15000, maximumAge: 60000 }
+    /* A recent, coarse fix is plenty for weather: no GPS wake-up. */
+    { timeout: 15000, maximumAge: WEATHER_REFRESH_MS, enableHighAccuracy: false }
   );
 }
 

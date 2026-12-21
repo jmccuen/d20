@@ -47,6 +47,18 @@ module.exports = [
           { label: 'Fox', value: '4' },
           { label: 'Frog', value: '5' }
         ]
+      },
+      {
+        type: 'select', messageKey: 'ADVENTURER', label: 'Adventurer', defaultValue: '0',
+        description: 'Walks the trail as your steps add up.',
+        options: [
+          { label: 'Mage', value: '0' },
+          { label: 'Fighter', value: '1' },
+          { label: 'Ranger', value: '2' },
+          { label: 'Rogue', value: '3' },
+          { label: 'Cleric', value: '4' },
+          { label: 'Bard', value: '5' }
+        ]
       }
     ]
   },
@@ -65,8 +77,11 @@ module.exports = [
         ]
       },
       {
-        type: 'toggle', messageKey: 'ROLL_ON_SHAKE', label: 'Roll a D20 when I flick my wrist', defaultValue: true,
-        description: 'A random D20 roll for the table: the result shows for a moment, then the dice roll back to the time.'
+        type: 'toggle', messageKey: 'ROLL_ON_SHAKE', label: 'Roll the dice when I flick my wrist', defaultValue: true
+      },
+      {
+        type: 'toggle', messageKey: 'FLICK_D20', label: 'Roll a random D20 first', defaultValue: true,
+        description: 'On a flick, a D20 rolls a random 1\u201320 and shows it for a moment before the dice roll to the time. Needs the toggle above.'
       }
     ]
   },
@@ -85,7 +100,7 @@ module.exports = [
         ]
       },
       {
-        type: 'toggle', messageKey: 'ALWAYS_D20', label: 'Use a D20 for 12-hour time too', defaultValue: false,
+        type: 'toggle', messageKey: 'ALWAYS_D20', label: 'Use a D20 for 12-hour time', defaultValue: false,
         description: 'Shows the hour on a D20 instead of a D12.'
       },
       {

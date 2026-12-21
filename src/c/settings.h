@@ -46,6 +46,17 @@ typedef enum {
   FAMILIAR_COUNT,
 } Familiar;
 
+/* Who walks the trail. Order matches the config page and journey.c. */
+typedef enum {
+  ADVENTURER_MAGE = 0,
+  ADVENTURER_FIGHTER,
+  ADVENTURER_RANGER,
+  ADVENTURER_ROGUE,
+  ADVENTURER_CLERIC,
+  ADVENTURER_BARD,
+  ADVENTURER_COUNT,
+} Adventurer;
+
 typedef struct {
   uint8_t  theme;        /* ThemeId */
   uint8_t  dice_style;   /* DiceStyle */
@@ -57,6 +68,8 @@ typedef struct {
   uint8_t  auto_roll;    /* AutoRoll */
   bool     roll_on_shake;  /* a shake / tap throws the dice, whatever auto_roll is */
   bool     always_d20;     /* 12-hour time on a D20 (1..12) instead of a D12 */
+  bool     flick_d20;      /* a flick rolls a random D20 before the time dice */
+  uint8_t  adventurer;     /* Adventurer: who walks the trail */
 } Settings;
 
 /* Reads persisted settings (or defaults). Call once at startup. */

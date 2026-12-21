@@ -66,6 +66,10 @@ void journey_set_sleeping(bool sleeping);
 /* Today's total sleep duration in seconds. 0 = no data (shown as "—"). */
 void journey_set_sleep_seconds(int32_t seconds);
 
+/* Who walks the trail: an Adventurer from settings.h. Loads that
+ * adventurer's sprites in place of the current ones. */
+void journey_set_adventurer(uint8_t who);
+
 /* Battery percentage, burning as the second camp's fire. */
 void journey_set_battery(uint8_t pct);
 

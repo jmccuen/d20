@@ -37,6 +37,8 @@
       "AUTO_ROLL",
       "ROLL_ON_SHAKE",
       "ALWAYS_D20",
+      "FLICK_D20",
+      "ADVENTURER",
       "WEATHER_TEMP",
       "WEATHER_CODE"
     ],
@@ -104,6 +106,106 @@
           "type": "bitmap",
           "name": "IMAGE_MAGE_WALK_3",
           "file": "scene/mage_walk_3.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_FIGHTER_IDLE",
+          "file": "scene/fighter_idle_1.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_FIGHTER_WALK_1",
+          "file": "scene/fighter_walk_1.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_FIGHTER_WALK_2",
+          "file": "scene/fighter_walk_2.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_FIGHTER_WALK_3",
+          "file": "scene/fighter_walk_3.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_RANGER_IDLE",
+          "file": "scene/ranger_idle_1.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_RANGER_WALK_1",
+          "file": "scene/ranger_walk_1.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_RANGER_WALK_2",
+          "file": "scene/ranger_walk_2.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_RANGER_WALK_3",
+          "file": "scene/ranger_walk_3.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_ROGUE_IDLE",
+          "file": "scene/rogue_idle_1.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_ROGUE_WALK_1",
+          "file": "scene/rogue_walk_1.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_ROGUE_WALK_2",
+          "file": "scene/rogue_walk_2.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_ROGUE_WALK_3",
+          "file": "scene/rogue_walk_3.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_CLERIC_IDLE",
+          "file": "scene/cleric_idle_1.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_CLERIC_WALK_1",
+          "file": "scene/cleric_walk_1.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_CLERIC_WALK_2",
+          "file": "scene/cleric_walk_2.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_CLERIC_WALK_3",
+          "file": "scene/cleric_walk_3.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BARD_IDLE",
+          "file": "scene/bard_idle_1.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BARD_WALK_1",
+          "file": "scene/bard_walk_1.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BARD_WALK_2",
+          "file": "scene/bard_walk_2.png"
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BARD_WALK_3",
+          "file": "scene/bard_walk_3.png"
         },
         {
           "type": "bitmap",
