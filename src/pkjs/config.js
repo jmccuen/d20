@@ -1,12 +1,11 @@
 /*
  * config.js — Clay definition of the settings page.
  *
- * Each messageKey must also be listed in package.json and is read on the
+ * Each messageKey must be listed in package.json and is read on the
  * watch in src/c/settings.c. Select values are sent as strings and parsed
- * there, so the numbers here must match the enums in theme.h / settings.h.
+ * there, so the numbers here needs to match the enums in theme.h / settings.h.
  * WEATHER_INTERVAL is also read by index.js, from Clay's stored settings:
- * it is how often the phone looks the weather up. The watch only takes
- * from it whether there is a cloud at all ('0' is never).
+ * it is how often the phone looks the weather up.
  */
 
 module.exports = [
@@ -27,7 +26,7 @@ module.exports = [
       },
       {
         type: 'select', messageKey: 'DICE_STYLE', label: 'Dice', defaultValue: '0',
-        description: 'Match the theme, or pick a set of your own.',
+        description: 'Match the theme, or pick your own.',
         options: [
           { label: 'Match theme', value: '0' },
           { label: 'Bone', value: '1' },
@@ -41,7 +40,7 @@ module.exports = [
       },
       {
         type: 'select', messageKey: 'FAMILIAR', label: 'Familiar', defaultValue: '0',
-        description: 'Sits on the banner while your phone is connected; it fades when the phone is away.',
+        description: 'Sits on the banner while your phone is connected.',
         options: [
           { label: 'Raven', value: '0' },
           { label: 'Owl', value: '1' },
@@ -53,7 +52,7 @@ module.exports = [
       },
       {
         type: 'select', messageKey: 'ADVENTURER', label: 'Adventurer', defaultValue: '0',
-        description: 'Walks the trail as your steps add up.',
+        description: 'Walks the trail as your steps increase.',
         options: [
           { label: 'Mage', value: '0' },
           { label: 'Fighter', value: '1' },
@@ -71,8 +70,8 @@ module.exports = [
     items: [
       { type: 'heading', defaultValue: 'Rolling' },
       {
-        type: 'radiogroup', messageKey: 'AUTO_ROLL', label: 'Throw the dice automatically', defaultValue: '0',
-        description: 'A throw sends all three dice across the tray. Otherwise a die that changes just tips onto its new face. Throwing every minute uses more battery.',
+        type: 'radiogroup', messageKey: 'AUTO_ROLL', label: 'Throw the dice automatically', defaultValue: '1',
+        description: 'A throw sends all the dice across the tray. When off, a die that changes just tips onto its new face. Throwing uses more battery.',
         options: [
           { label: 'Never', value: '0' },
           { label: 'Every hour', value: '1' },
@@ -80,15 +79,15 @@ module.exports = [
         ]
       },
       {
-        type: 'toggle', messageKey: 'ROLL_ON_SHAKE', label: 'Roll the dice when I flick my wrist', defaultValue: true
+        type: 'toggle', messageKey: 'ROLL_ON_SHAKE', label: 'Roll the dice when you flick your wrist', defaultValue: true
       },
       {
         type: 'toggle', messageKey: 'FLICK_D20', label: 'Roll a random D20 first', defaultValue: true,
-        description: 'On a flick, a D20 rolls a random 1\u201320 and shows it for a moment before the dice roll to the time. Needs the toggle above.'
+        description: 'On a flick, roll a D20! Shows the result before the dice roll back to the time. Needs the toggle above.'
       },
       {
         type: 'toggle', messageKey: 'LOW_POWER', label: 'Stop rolling when the battery is low', defaultValue: true,
-        description: 'Below 20% the dice change without rolling and a flick does nothing, until the watch is on its charger.'
+        description: 'Override the toggles above and prevent dice roles when <20% battery'
       }
     ]
   },
@@ -97,10 +96,10 @@ module.exports = [
     type: 'section',
     items: [
       { type: 'heading', defaultValue: 'Scene' },
-      { type: 'text', defaultValue: 'Steps and battery are always there. The rest can be left out, and is left out by itself while there is nothing to show.' },
+      { type: 'text', defaultValue: 'Hide displays you don\'t use.' },
       {
         type: 'radiogroup', messageKey: 'HEART_RATE', label: 'Heart rate', defaultValue: '0',
-        description: 'The watch decides when to measure: its own Health setting, and all through a workout. "Any change" follows each reading while it does, a couple of seconds apart.',
+        description: 'Update HR up to every minute, on every change (eg when in a workout), or hide entirely',
         options: [
           { label: 'Max once per minute', value: '0' },
           { label: 'Any change', value: '1' },
@@ -108,8 +107,8 @@ module.exports = [
         ]
       },
       {
-        type: 'select', messageKey: 'WEATHER_INTERVAL', label: 'Weather', defaultValue: '30',
-        description: 'How often the phone looks it up. It tells the watch only when it has changed.',
+        type: 'select', messageKey: 'WEATHER_INTERVAL', label: 'Weather', defaultValue: '60',
+        description: 'How often to check the weather',
         options: [
           { label: 'Hide', value: '0' },
           { label: 'Every 15 minutes', value: '15' },
@@ -120,8 +119,7 @@ module.exports = [
         ]
       },
       {
-        type: 'toggle', messageKey: 'SHOW_SLEEP', label: 'Last night\'s sleep', defaultValue: true,
-        description: 'Hours slept, in the smoke over the first camp.'
+        type: 'toggle', messageKey: 'SHOW_SLEEP', label: 'Last night\'s sleep', defaultValue: true
       }
     ]
   },
@@ -131,17 +129,16 @@ module.exports = [
     items: [
       { type: 'heading', defaultValue: 'Units' },
       {
-        type: 'radiogroup', messageKey: 'HOUR_MODE', label: 'Hour die', defaultValue: '0',
-        description: '24-hour time always rolls a D20.',
+        type: 'radiogroup', messageKey: 'HOUR_MODE', label: 'Hours', defaultValue: '0',
         options: [
           { label: 'Follow watch setting', value: '0' },
-          { label: '12-hour (D12)', value: '1' },
-          { label: '24-hour (D20)', value: '2' }
+          { label: '12-hour', value: '1' },
+          { label: '24-hour', value: '2' }
         ]
       },
       {
         type: 'toggle', messageKey: 'ALWAYS_D20', label: 'Use a D20 for 12-hour time', defaultValue: false,
-        description: 'Shows the hour on a D20 instead of a D12.'
+        description: 'Shows the hour on a D20 (instead of a D12).'
       },
       {
         type: 'radiogroup', messageKey: 'TEMP_UNIT', label: 'Temperature', defaultValue: '0',
