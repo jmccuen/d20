@@ -37,6 +37,7 @@
 #define CAMP_W            34
 #define CAMP_H            44
 #define CAMP_SMOKE_Y      11   /* centre of the smoke plume's head, from the top */
+#define CAMP_EMBERS_Y     31   /* the sprite from here down is the fire without its smoke */
 #define FIRE_W            44
 #define FIRE_H            46
 #define FIRE_STATES        5   /* one flame per 20% of battery */
@@ -64,6 +65,7 @@ static struct {
   int32_t     goal;
   bool        sleeping;
   bool        animated;
+  bool        sleep_shown;
   int32_t     sleep_secs;
   uint8_t     battery;
   char        label[LABEL_LEN];   /* written on the flag */
@@ -78,6 +80,7 @@ static struct {
 static GBitmap *s_idle;
 static GBitmap *s_walk[3];
 static GBitmap *s_camp;
+static GBitmap *s_camp_embers;
 static GBitmap *s_fire_sheet;
 static GBitmap *s_fire[FIRE_STATES];
 
@@ -184,6 +187,15 @@ static void mark(GRect r) {
   paint_mark(rect_offset(r, s_j.origin));
 }
 
+/* Whole hours, as written in the smoke; -1 for no data. */
+static int32_t sleep_hours(int32_t seconds) {
+  return seconds <= 0 ? -1 : (seconds + 1800) / 3600;
+}
+
+static bool smoke_shown(void) {
+  return s_j.sleep_shown && sleep_hours(s_j.sleep_secs) >= 0;
+}
+
 /* --- Slide animation ---------------------------------------------------- */
 
 /* Puts the adventurer at `p`: where they were and where they are both
@@ -267,10 +279,14 @@ void journey_init(GPoint origin, int32_t step_goal) {
   s_j.goal  = step_goal > 0 ? step_goal : 10000;
   s_j.battery = 100;
   s_j.animated = true;
+  s_j.sleep_shown = true;
 
   s_who = -1;
   journey_set_adventurer(0);
   s_camp    = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_CAMPFIRE);
+  s_camp_embers = s_camp
+    ? gbitmap_create_as_sub_bitmap(s_camp, GRect(0, CAMP_EMBERS_Y, CAMP_W, CAMP_H - CAMP_EMBERS_Y))
+    : NULL;
   s_fire_sheet = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BONFIRE);
   for (int i = 0; i < FIRE_STATES; i++) {
     s_fire[i] = s_fire_sheet
@@ -289,6 +305,7 @@ void journey_deinit(void) {
     if (s_fire[i]) { gbitmap_destroy(s_fire[i]); s_fire[i] = NULL; }
   }
   if (s_fire_sheet) { gbitmap_destroy(s_fire_sheet); s_fire_sheet = NULL; }
+  if (s_camp_embers) { gbitmap_destroy(s_camp_embers); s_camp_embers = NULL; }
   s_who = -1;
   GBitmap **all[] = { &s_idle, &s_walk[0], &s_walk[1], &s_walk[2], &s_camp };
   for (unsigned i = 0; i < sizeof(all) / sizeof(all[0]); i++) {
@@ -348,9 +365,10 @@ void journey_set_sleeping(bool sleeping) {
   retarget(SLIDE_SLEEP_MS, true);
 }
 
-/* Whole hours, as written in the smoke; -1 for no data. */
-static int32_t sleep_hours(int32_t seconds) {
-  return seconds <= 0 ? -1 : (seconds + 1800) / 3600;
+void journey_set_sleep_shown(bool shown) {
+  if (shown == s_j.sleep_shown) return;
+  s_j.sleep_shown = shown;
+  mark(camp_rect(&s_j.g));
 }
 
 void journey_set_sleep_seconds(int32_t seconds) {
@@ -522,16 +540,16 @@ void journey_draw(GContext *ctx, GRect clip) {
   /* The burnt-out campfire, last night's sleep (whole hours) in its
    * smoke: fixed black on the fixed grey plume. */
   if (rect_touches(camp_rect(g), clip)) {
-    draw_bottom_centred(ctx, s_camp, g->camp.x, g->camp.y);
-    char buf[8];
-    if (sleep_hours(s_j.sleep_secs) < 0) {
-      snprintf(buf, sizeof(buf), "\xE2\x80\x94");
-    } else {
+    if (smoke_shown()) {
+      draw_bottom_centred(ctx, s_camp, g->camp.x, g->camp.y);
+      char buf[8];
       snprintf(buf, sizeof(buf), "%ldh", (long)sleep_hours(s_j.sleep_secs));
+      text_draw(ctx, buf, strlen(buf) > 2 ? TEXT_14 : TEXT_18,
+                GPoint(g->camp.x, g->camp.y - CAMP_H + CAMP_SMOKE_Y), TEXT_CENTRE,
+                GColorBlack);
+    } else {
+      draw_bottom_centred(ctx, s_camp_embers, g->camp.x, g->camp.y);
     }
-    text_draw(ctx, buf, strlen(buf) > 2 ? TEXT_14 : TEXT_18,
-              GPoint(g->camp.x, g->camp.y - CAMP_H + CAMP_SMOKE_Y), TEXT_CENTRE,
-              GColorBlack);
   }
 
   /* Adventurer on the trail: walk frames while sliding (advanced by

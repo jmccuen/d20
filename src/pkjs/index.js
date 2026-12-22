@@ -7,10 +7,11 @@
  * Fetches current weather from Open-Meteo (no API key required) using
  * the phone's geolocation and forwards the temperature to the watch
  * via AppMessage. Fires on launch and re-fetches while the watchface is
- * active, as often as the "Check the weather" setting says. The watch is
- * only told when the weather has changed since it was last told: a
- * message wakes it and its radio. The JS context dies when the watchface
- * is dismissed, so on next launch we fetch and send again.
+ * active, as often as the "Weather" setting says, or not at all if that
+ * is "Hide". The watch is only told when the weather has changed since
+ * it was last told: a message wakes it and its radio. The JS context
+ * dies when the watchface is dismissed, so on next launch we fetch and
+ * send again.
  */
 
 var Clay = require('./clay');
@@ -33,14 +34,14 @@ function iconForWmoCode(code) {
   return ICON_CLOUDY;   /* 3 overcast, 45/48 fog, anything unknown */
 }
 
-/* The WEATHER_INTERVAL setting, which only this file uses: Clay keeps
- * the saved settings in localStorage under their message keys. */
+/* The WEATHER_INTERVAL setting, in ms; 0 if the weather is hidden. Clay
+ * keeps the saved settings in localStorage under their message keys. */
 function refreshMs() {
   var minutes = DEFAULT_REFRESH_MIN;
   try {
     var saved = JSON.parse(localStorage.getItem('clay-settings')) || {};
     var chosen = parseInt(saved.WEATHER_INTERVAL, 10);
-    if (chosen >= 5 && chosen <= 24 * 60) minutes = chosen;
+    if (chosen === 0 || (chosen >= 5 && chosen <= 24 * 60)) minutes = chosen;
   } catch (e) {
     console.log('weather interval unreadable: ' + e);
   }
@@ -51,6 +52,7 @@ function refreshMs() {
 var lastSent = null;
 
 function fetchWeather() {
+  if (!refreshMs()) return;   /* hidden: no lookups, no location */
   if (!navigator.geolocation) {
     console.log('geolocation unavailable');
     return;
@@ -110,6 +112,8 @@ var refreshTimer = null;
 /* One timer at a time, re-read from the setting every time it is set. */
 function scheduleRefresh() {
   if (refreshTimer !== null) clearTimeout(refreshTimer);
+  refreshTimer = null;
+  if (!refreshMs()) return;
   refreshTimer = setTimeout(function onRefresh() {
     refreshTimer = null;
     fetchWeather();
@@ -123,9 +127,13 @@ Pebble.addEventListener('ready', function onReady() {
   scheduleRefresh();
 });
 
-/* The config page was saved: the interval may have changed. Deferred so
- * that Clay's own handler for this event has stored the new settings
- * whichever of the two runs first. */
+/* The config page was saved: the interval may have changed, or the
+ * weather been turned back on. Deferred so that Clay's own handler for
+ * this event has stored the new settings whichever of the two runs
+ * first. */
 Pebble.addEventListener('webviewclosed', function onConfigClosed() {
-  setTimeout(scheduleRefresh, 0);
+  setTimeout(function onSettled() {
+    fetchWeather();
+    scheduleRefresh();
+  }, 0);
 });

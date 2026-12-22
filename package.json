@@ -40,7 +40,8 @@
       "FLICK_D20",
       "ADVENTURER",
       "LOW_POWER",
-      "HR_LIVE",
+      "HEART_RATE",
+      "SHOW_SLEEP",
       "WEATHER_INTERVAL",
       "WEATHER_TEMP",
       "WEATHER_CODE"

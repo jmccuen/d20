@@ -131,7 +131,8 @@ typedef struct { uint8_t charge_percent; bool is_charging, is_plugged; } Battery
 typedef enum { ACCEL_AXIS_X, ACCEL_AXIS_Y, ACCEL_AXIS_Z } AccelAxisType;
 
 typedef int32_t HealthValue;
-typedef enum { HealthMetricStepCount, HealthMetricWalkedDistanceMeters, HealthMetricSleepSeconds, HealthMetricHeartRateBPM } HealthMetric;
+typedef enum { HealthMetricStepCount, HealthMetricWalkedDistanceMeters, HealthMetricSleepSeconds, HealthMetricHeartRateBPM,
+               HealthMetricHeartRateRawBPM } HealthMetric;
 typedef enum { HealthEventSignificantUpdate, HealthEventMovementUpdate, HealthEventSleepUpdate, HealthEventHeartRateUpdate } HealthEventType;
 typedef enum { HealthActivityNone = 0, HealthActivitySleep = 1, HealthActivityRestfulSleep = 2 } HealthActivity;
 typedef uint32_t HealthActivityMask;
@@ -147,7 +148,7 @@ Tuple *dict_find(const DictionaryIterator *it, uint32_t key);
 enum { MESSAGE_KEY_THEME = 1, MESSAGE_KEY_DICE_STYLE, MESSAGE_KEY_TEMP_UNIT, MESSAGE_KEY_DISTANCE_UNIT,
        MESSAGE_KEY_FAMILIAR, MESSAGE_KEY_STEP_GOAL, MESSAGE_KEY_HOUR_MODE, MESSAGE_KEY_WEATHER_TEMP,
        MESSAGE_KEY_WEATHER_CODE, MESSAGE_KEY_AUTO_ROLL, MESSAGE_KEY_ROLL_ON_SHAKE, MESSAGE_KEY_ALWAYS_D20, MESSAGE_KEY_FLICK_D20, MESSAGE_KEY_ADVENTURER,
-       MESSAGE_KEY_LOW_POWER, MESSAGE_KEY_HR_LIVE };
+       MESSAGE_KEY_LOW_POWER, MESSAGE_KEY_HEART_RATE, MESSAGE_KEY_WEATHER_INTERVAL, MESSAGE_KEY_SHOW_SLEEP };
 bool clock_is_24h_style(void);
 
 bool persist_exists(uint32_t key);

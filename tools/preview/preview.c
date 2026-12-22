@@ -312,7 +312,7 @@ int main(int argc, char **argv) {
         case 14:                                      /* the D20 has been on show long enough */
           mock_fire_timers(); break;
         default:
-          switch (RND(11)) {
+          switch (RND(14)) {
             case 0: SET1(MESSAGE_KEY_THEME, RND(4)); break;
             case 1: SET1(MESSAGE_KEY_DICE_STYLE, RND(8)); break;
             case 2: SET1(MESSAGE_KEY_DISTANCE_UNIT, RND(3)); break;
@@ -323,6 +323,9 @@ int main(int argc, char **argv) {
             case 7: SET1(MESSAGE_KEY_ALWAYS_D20, RND(2)); break;
             case 8: SET1(MESSAGE_KEY_LOW_POWER, RND(2)); break;
             case 9: SET1(MESSAGE_KEY_FAMILIAR, RND(6)); break;
+            case 10: SET1(MESSAGE_KEY_HEART_RATE, RND(3)); break;
+            case 11: SET1(MESSAGE_KEY_WEATHER_INTERVAL, 30 * RND(2)); break;
+            case 12: SET1(MESSAGE_KEY_SHOW_SLEEP, RND(2)); break;
             default: SET1(MESSAGE_KEY_STEP_GOAL, 2000 + 1000 * RND(12)); break;
           }
           break;
@@ -349,6 +352,24 @@ int main(int argc, char **argv) {
     }
     #undef RND
     #undef SET1
+  } else if (!strcmp(mode, "layouts")) {
+    /* The scene with each of its optional parts turned off, then with
+     * nothing to show in them. */
+    static const struct { const char *name, *heart, *weather, *sleep; } v[] = {
+      { "all", "0", "30", "1" }, { "no_cloud", "0", "0", "1" }, { "no_heart", "2", "30", "1" },
+      { "no_sleep", "0", "30", "0" }, { "no_cloud_no_heart", "2", "0", "1" }, { "steps_and_battery", "2", "0", "0" },
+    };
+    uint32_t k[] = { MESSAGE_KEY_HEART_RATE, MESSAGE_KEY_WEATHER_INTERVAL, MESSAGE_KEY_SHOW_SLEEP };
+    for (unsigned i = 0; i < sizeof(v) / sizeof(v[0]); i++) {
+      const char *vals[] = { v[i].heart, v[i].weather, v[i].sleep };
+      face_on_settings(mock_dict(3, k, vals));
+      settle();
+      frame(v[i].name);
+    }
+    { const char *vals[] = { "0", "30", "1" }; face_on_settings(mock_dict(3, k, vals)); }
+    g_hr = 0; g_sleep = 0;
+    set_time(10, 26); face_on_tick(&g_tm, MINUTE_UNIT); settle();
+    frame("no_readings");
   } else if (!strcmp(mode, "throw24")) {
     hour_mode("2"); set_time(22, 47); face_on_tick(&g_tm, MINUTE_UNIT | HOUR_UNIT); settle();
     tap();

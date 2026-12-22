@@ -42,7 +42,9 @@ static void set_defaults(Settings *s) {
   s->flick_d20 = true;
   s->adventurer = ADVENTURER_MAGE;
   s->roll_when_low = false;
-  s->hr_live = false;
+  s->heart_rate = HEART_RATE_MINUTE;
+  s->hide_weather = false;
+  s->hide_sleep = false;
 }
 
 static void clamp(Settings *s) {
@@ -56,6 +58,7 @@ static void clamp(Settings *s) {
   if (s->step_goal < 1000)               s->step_goal = 1000;
   if (s->step_goal > 100000)             s->step_goal = 100000;
   if (s->auto_roll > AUTO_ROLL_MINUTE)   s->auto_roll = AUTO_ROLL_NEVER;
+  if (s->heart_rate > HEART_RATE_HIDDEN) s->heart_rate = HEART_RATE_MINUTE;
 }
 
 void settings_load(void) {
@@ -122,7 +125,10 @@ bool settings_apply(DictionaryIterator *iter) {
   if (tuple_int(dict_find(iter, MESSAGE_KEY_FLICK_D20), &v))     { next.flick_d20 = v != 0; seen = true; }
   if (tuple_int(dict_find(iter, MESSAGE_KEY_ADVENTURER), &v))    { next.adventurer = (uint8_t)v; seen = true; }
   if (tuple_int(dict_find(iter, MESSAGE_KEY_LOW_POWER), &v))     { next.roll_when_low = v == 0; seen = true; }
-  if (tuple_int(dict_find(iter, MESSAGE_KEY_HR_LIVE), &v))       { next.hr_live = v != 0; seen = true; }
+  if (tuple_int(dict_find(iter, MESSAGE_KEY_HEART_RATE), &v))    { next.heart_rate = (uint8_t)v; seen = true; }
+  /* The phone's own setting (how often it looks the weather up); 0 is never. */
+  if (tuple_int(dict_find(iter, MESSAGE_KEY_WEATHER_INTERVAL), &v)) { next.hide_weather = v == 0; seen = true; }
+  if (tuple_int(dict_find(iter, MESSAGE_KEY_SHOW_SLEEP), &v))    { next.hide_sleep = v == 0; seen = true; }
   if (!seen) return false;
 
   clamp(&next);
@@ -139,7 +145,9 @@ bool settings_apply(DictionaryIterator *iter) {
       next.flick_d20 == s_settings.flick_d20 &&
       next.adventurer == s_settings.adventurer &&
       next.roll_when_low == s_settings.roll_when_low &&
-      next.hr_live == s_settings.hr_live) {
+      next.heart_rate == s_settings.heart_rate &&
+      next.hide_weather == s_settings.hide_weather &&
+      next.hide_sleep == s_settings.hide_sleep) {
     return false;
   }
   s_settings = next;

@@ -36,6 +36,15 @@ typedef enum {
   AUTO_ROLL_MINUTE,  /* a throw every minute */
 } AutoRoll;
 
+/* What the heart shows. The watch decides when heart rate is measured
+ * (its own Health setting, and all through a workout); this only picks
+ * which of its readings the face follows. */
+typedef enum {
+  HEART_RATE_MINUTE,   /* the watch's figure for the minute */
+  HEART_RATE_LIVE,     /* each reading while the watch is measuring */
+  HEART_RATE_HIDDEN,   /* no heart */
+} HeartRateMode;
+
 typedef enum {
   FAMILIAR_RAVEN,
   FAMILIAR_OWL,
@@ -70,10 +79,12 @@ typedef struct {
   bool     always_d20;     /* 12-hour time on a D20 (1..12) instead of a D12 */
   bool     flick_d20;      /* a flick rolls a random D20 before the time dice */
   uint8_t  adventurer;     /* Adventurer: who walks the trail */
-  /* These two sit in what was padding, which blobs stored before they
-   * existed hold as zeros: false has to be the default for both. */
+  /* The first three sit in what was padding, which blobs stored before
+   * they existed hold as zeros: zero has to be the default for each. */
   bool     roll_when_low;  /* keep rolling and walking on a low battery */
-  bool     hr_live;        /* heart rate as it changes, not once a minute */
+  uint8_t  heart_rate;     /* HeartRateMode */
+  bool     hide_weather;   /* no cloud, and the phone stops looking the weather up */
+  bool     hide_sleep;     /* no smoke over the first camp, nor the hours in it */
 } Settings;
 
 /* Reads persisted settings (or defaults). Call once at startup. */

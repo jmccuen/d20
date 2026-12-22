@@ -6,9 +6,9 @@
  *
  * Two subscriptions follow the settings (prv_sync_services), because a
  * subscription is a reason for the system to wake the app: wrist flicks
- * only while they roll the dice, and health events only while heart rate
- * is shown as it changes. Everything else health-related is read by
- * face.c on the minute tick.
+ * only while they roll the dice, and health events only while the heart
+ * follows each reading. Everything else health-related is read by face.c
+ * on the minute tick.
  */
 
 #include <pebble.h>
@@ -64,13 +64,14 @@ static void prv_sync_services(void) {
   }
 
 #if defined(PBL_HEALTH)
-  if (s->hr_live && !s_health_subscribed) {
+  bool live = s->heart_rate == HEART_RATE_LIVE;
+  if (live && !s_health_subscribed) {
     if (health_service_events_subscribe(health_handler, NULL)) {
       s_health_subscribed = true;
     } else {
       APP_LOG(APP_LOG_LEVEL_WARNING, "HealthService subscription failed");
     }
-  } else if (!s->hr_live && s_health_subscribed) {
+  } else if (!live && s_health_subscribed) {
     health_service_events_unsubscribe();
     s_health_subscribed = false;
   }

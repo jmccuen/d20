@@ -13,6 +13,7 @@
 #   tools/preview/run.sh throw      # tap throw, frame by frame
 #   tools/preview/run.sh tick       # 10:59 -> 11:00 roll-over
 #   tools/preview/run.sh throw24    # throw with the 24-hour D20
+#   tools/preview/run.sh layouts    # the scene with each optional part turned off
 #   tools/preview/run.sh static gabbro   # same, on the round Pebble Round 2
 #   SCALE=1 tools/preview/run.sh store emery   # store frames; then store.py
 #   CFLAGS=-DFAST_MOVING=0 tools/preview/run.sh throw   # with a compile-time switch

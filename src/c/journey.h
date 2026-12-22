@@ -2,7 +2,7 @@
  * journey.h — the adventure scene, and every number in it lives inside
  * its object:
  *   - the camp left this morning: a burnt-out campfire, last night's
- *     sleep in its plume of smoke;
+ *     sleep in its plume of smoke (no smoke without a night to report);
  *   - a winding trail from it, the adventurer walking it as steps
  *     accumulate;
  *   - tonight's camp at the end of the trail: a lit campfire whose flame
@@ -73,8 +73,11 @@ void journey_set_label(const char *label);
 /* false: the adventurer is moved to a new place without walking there. */
 void journey_set_animated(bool animated);
 
-/* Today's total sleep duration in seconds. 0 = no data (shown as "—"). */
+/* Today's total sleep duration in seconds, written in the smoke over the
+ * first camp. With no data (0), or with the smoke turned off, the camp
+ * is drawn without it. */
 void journey_set_sleep_seconds(int32_t seconds);
+void journey_set_sleep_shown(bool shown);
 
 /* Who walks the trail: an Adventurer from settings.h. Loads that
  * adventurer's sprites in place of the current ones. */

@@ -4,8 +4,9 @@
  * Each messageKey must also be listed in package.json and is read on the
  * watch in src/c/settings.c. Select values are sent as strings and parsed
  * there, so the numbers here must match the enums in theme.h / settings.h.
- * WEATHER_INTERVAL is the exception: the watch ignores it, and index.js
- * reads it back from Clay's stored settings.
+ * WEATHER_INTERVAL is also read by index.js, from Clay's stored settings:
+ * it is how often the phone looks the weather up. The watch only takes
+ * from it whether there is a cloud at all ('0' is never).
  */
 
 module.exports = [
@@ -84,6 +85,43 @@ module.exports = [
       {
         type: 'toggle', messageKey: 'FLICK_D20', label: 'Roll a random D20 first', defaultValue: true,
         description: 'On a flick, a D20 rolls a random 1\u201320 and shows it for a moment before the dice roll to the time. Needs the toggle above.'
+      },
+      {
+        type: 'toggle', messageKey: 'LOW_POWER', label: 'Stop rolling when the battery is low', defaultValue: true,
+        description: 'Below 20% the dice change without rolling and a flick does nothing, until the watch is on its charger.'
+      }
+    ]
+  },
+
+  {
+    type: 'section',
+    items: [
+      { type: 'heading', defaultValue: 'Scene' },
+      { type: 'text', defaultValue: 'Steps and battery are always there. The rest can be left out, and is left out by itself while there is nothing to show.' },
+      {
+        type: 'radiogroup', messageKey: 'HEART_RATE', label: 'Heart rate', defaultValue: '0',
+        description: 'The watch decides when to measure: its own Health setting, and all through a workout. "Any change" follows each reading while it does, a couple of seconds apart.',
+        options: [
+          { label: 'Max once per minute', value: '0' },
+          { label: 'Any change', value: '1' },
+          { label: 'Hide', value: '2' }
+        ]
+      },
+      {
+        type: 'select', messageKey: 'WEATHER_INTERVAL', label: 'Weather', defaultValue: '30',
+        description: 'How often the phone looks it up. It tells the watch only when it has changed.',
+        options: [
+          { label: 'Hide', value: '0' },
+          { label: 'Every 15 minutes', value: '15' },
+          { label: 'Every 30 minutes', value: '30' },
+          { label: 'Every hour', value: '60' },
+          { label: 'Every 2 hours', value: '120' },
+          { label: 'Every 4 hours', value: '240' }
+        ]
+      },
+      {
+        type: 'toggle', messageKey: 'SHOW_SLEEP', label: 'Last night\'s sleep', defaultValue: true,
+        description: 'Hours slept, in the smoke over the first camp.'
       }
     ]
   },
@@ -123,36 +161,6 @@ module.exports = [
       {
         type: 'slider', messageKey: 'STEP_GOAL', label: 'Daily step goal',
         defaultValue: 10000, min: 1000, max: 30000, step: 500
-      }
-    ]
-  },
-
-  {
-    type: 'section',
-    items: [
-      { type: 'heading', defaultValue: 'Battery' },
-      {
-        type: 'toggle', messageKey: 'LOW_POWER', label: 'Stop rolling when the battery is low', defaultValue: true,
-        description: 'Below 20% the dice change without rolling and a flick does nothing, until the watch is on its charger.'
-      },
-      {
-        type: 'radiogroup', messageKey: 'HR_LIVE', label: 'Heart rate', defaultValue: '0',
-        description: 'During a workout the watch measures every second or so. Following that keeps the face awake.',
-        options: [
-          { label: 'Once a minute', value: '0' },
-          { label: 'As it changes', value: '1' }
-        ]
-      },
-      {
-        type: 'select', messageKey: 'WEATHER_INTERVAL', label: 'Check the weather', defaultValue: '30',
-        description: 'The phone looks it up and only tells the watch when it has changed.',
-        options: [
-          { label: 'Every 15 minutes', value: '15' },
-          { label: 'Every 30 minutes', value: '30' },
-          { label: 'Every hour', value: '60' },
-          { label: 'Every 2 hours', value: '120' },
-          { label: 'Every 4 hours', value: '240' }
-        ]
       }
     ]
   },

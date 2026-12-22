@@ -18,7 +18,7 @@ void face_on_tick(struct tm *tick_time, TimeUnits units_changed);
 void face_on_battery(BatteryChargeState charge);
 
 /* Health data is read on the minute tick. Events only need forwarding
- * while Settings.hr_live asks for heart rate as it changes. */
+ * while Settings.heart_rate is HEART_RATE_LIVE. */
 #if defined(PBL_HEALTH)
 void face_on_health(HealthEventType event);
 #endif

@@ -130,6 +130,11 @@ static void layout_build(GRect screen) {
   L->weather  = GPoint(R(50), R(64));
   L->heart    = GPoint(R(30), R(102));
   L->familiar = GPoint(R(214), R(70));
+  /* With one of the cloud and the heart turned off, the other sits
+   * between their two places. */
+  if (settings_get()->hide_weather != (settings_get()->heart_rate == HEART_RATE_HIDDEN)) {
+    L->weather = L->heart = GPoint(R(40), R(83));
+  }
 
   /* The route: a clean arc of radius 110 about the screen centre (the
    * bezel's own curve; a wandering route fights it), from the camp left
@@ -189,6 +194,13 @@ static void layout_build(GRect screen) {
   j->trail_x0 = 54;   j->trail_x1 = 146;
   j->mid = 66;        j->amp = 6;
   j->period = 64;     j->low_x = 102;
+  if (settings_get()->hide_weather) {
+    /* No cloud to dip under: the trail climbs a hill through the sky the
+     * cloud left, and comes down to each camp. */
+    j->mid = 58;      j->amp = 12;
+    j->period = j->trail_x1 - j->trail_x0;
+    j->low_x = j->trail_x0;
+  }
   j->walk_t0 = 1300;  j->walk_t1 = 8300;
   j->flag_dx = 16;    j->flag_rise = 62;  j->flag_dir = -1;
   j->glow_clip = GRect(L->panel.origin.x + 1, L->panel.origin.y + 1,
@@ -246,10 +258,6 @@ static void debug_roll_fire(void *context) {
 /* --- Readouts ----------------------------------------------------------- */
 
 static void format_temp(char *buf, size_t n) {
-  if (!s_state.have_weather) {
-    snprintf(buf, n, "\xE2\x80\x94");
-    return;
-  }
   int t = s_state.weather_temp_c;
   if (settings_get()->temp_unit == TEMP_UNIT_F) {
     t = (t * 9 + (t >= 0 ? 2 : -2)) / 5 + 32;
@@ -287,6 +295,13 @@ static void format_trail(char *buf, size_t n) {
 }
 
 /* --- Repainting --------------------------------------------------------- */
+
+static uint64_t now_ms(void) {
+  time_t s;
+  uint16_t ms;
+  time_ms(&s, &ms);
+  return (uint64_t)s * 1000 + ms;
+}
 
 static void mark_ribbon(void) {
   paint_mark(s_lay.ribbon);
@@ -351,9 +366,14 @@ static void stage_draw(GContext *ctx, GRect clip) {
   dice_draw(ctx, dice, 3, clip);
 }
 
-static void format_bpm(char *buf, size_t n) {
-  if (s_state.heart_rate > 0) snprintf(buf, n, "%d", s_state.heart_rate);
-  else snprintf(buf, n, "\xE2\x80\x94");
+/* The cloud and the heart are drawn only with something to say: a
+ * setting turns either off, and so does having no reading. */
+static bool weather_shown(void) {
+  return !settings_get()->hide_weather && s_state.have_weather;
+}
+
+static bool heart_shown(void) {
+  return settings_get()->heart_rate != HEART_RATE_HIDDEN && s_state.heart_rate > 0;
 }
 
 static void ribbon_draw(GContext *ctx, GRect clip) {
@@ -376,16 +396,16 @@ static void info_draw(GContext *ctx, GRect clip) {
 
   /* Firelight first, then the sky, then the ground scene. */
   journey_draw_glow(ctx, clip);
-  if (rect_touches(widgets_weather_bounds(s_lay.weather), clip)) {
+  if (weather_shown() && rect_touches(widgets_weather_bounds(s_lay.weather), clip)) {
     char temp[12];
     format_temp(temp, sizeof(temp));
     widgets_draw_weather(ctx, s_lay.weather, s_state.weather_icon, temp);
   }
   journey_draw(ctx, clip);
 
-  if (rect_touches(widgets_heart_bounds(s_lay.heart), clip)) {
+  if (heart_shown() && rect_touches(widgets_heart_bounds(s_lay.heart), clip)) {
     char hr[8];
-    format_bpm(hr, sizeof(hr));
+    snprintf(hr, sizeof(hr), "%d", s_state.heart_rate);
     widgets_draw_heart(ctx, s_lay.heart, hr);
   }
 #if defined(PBL_ROUND)
@@ -445,10 +465,17 @@ static void refresh_trail_label(void) {
   journey_set_label(label);
 }
 
+static time_t s_hr_live_at;   /* when the heart last followed a reading as it was made */
+
 static void apply_settings(void) {
   const Settings *s = settings_get();
   theme_set(s->theme, s->dice_style);
   widgets_apply_theme(s->familiar);
+  /* The scene is laid out around what is turned off. */
+  layout_build(GRect(0, 0, s_lay.screen.w, s_lay.screen.h));
+  journey_set_geometry(&s_lay.journey);
+  journey_set_sleep_shown(!s->hide_sleep);
+  if (s->heart_rate != HEART_RATE_LIVE) s_hr_live_at = 0;
   journey_set_goal(s->step_goal);
   journey_set_adventurer(s->adventurer);
   journey_set_animated(!low_power());
@@ -464,9 +491,9 @@ static void apply_settings(void) {
 void face_init(Window *window) {
   Layer *root = window_get_root_layer(window);
   GRect bounds = layer_get_bounds(root);
+  settings_load();
   layout_build(bounds);
 
-  settings_load();
   theme_set(settings_get()->theme, settings_get()->dice_style);
   window_set_background_color(window, theme_color(THEME_BG_BODY));
 
@@ -562,13 +589,64 @@ static void show_time(const struct tm *tt) {
   update_die(&s_ones_die, &s_ones_tumble, TUMBLE_SHAKE, tt->tm_min % 10);
 }
 
-static void poll_heart_rate(void) {
-#if defined(PBL_HEALTH)
-  int16_t bpm =
-    (int16_t)health_service_peek_current_value(HealthMetricHeartRateBPM);
+/* --- Heart rate --------------------------------------------------------- */
+
+/* The watch has two figures. HealthMetricHeartRateBPM is its median for
+ * the last minute it measured in: steady, and it changes once a minute
+ * at most. HealthMetricHeartRateRawBPM is the sensor's latest reading:
+ * about one a second while the watch is measuring, which is all through
+ * a workout and for up to a minute at a time otherwise, as often as the
+ * watch's own Health setting says. The face never makes it measure. */
+
+#define HR_KEEP_S       (70 * 60)
+#define HR_LIVE_KEEP_S  90
+#define HR_LIVE_GAP_MS  2000
+
+static time_t   s_hr_at;         /* when the watch last had a reading */
+static uint64_t s_hr_drawn_ms;   /* when a live reading was last drawn */
+
+static void set_heart_rate(int16_t bpm) {
   if (bpm == s_state.heart_rate) return;
   s_state.heart_rate = bpm;
   mark_info(widgets_heart_bounds(s_lay.heart));
+}
+
+/* The minute's figure. The watch stops reporting it 15 minutes after
+ * measuring, and may measure only once an hour, so the last one stays up
+ * until there has been time for another or the watch is off the wrist
+ * (the sensor's own reading is then zero). */
+static void poll_heart_rate(void) {
+#if defined(PBL_HEALTH)
+  if (settings_get()->heart_rate == HEART_RATE_HIDDEN) return;
+  time_t now = time(NULL);
+  if (now - s_hr_live_at < HR_LIVE_KEEP_S) return;   /* following the sensor */
+  int16_t bpm =
+    (int16_t)health_service_peek_current_value(HealthMetricHeartRateBPM);
+  if (bpm > 0) {
+    s_hr_at = now;
+  } else if (now - s_hr_at < HR_KEEP_S &&
+             health_service_peek_current_value(HealthMetricHeartRateRawBPM) > 0) {
+    return;
+  }
+  set_heart_rate(bpm);
+#endif
+}
+
+/* A reading as the sensor makes it. Redrawn every HR_LIVE_GAP_MS at
+ * most: they come a second apart and seldom agree. */
+static void live_heart_rate(void) {
+#if defined(PBL_HEALTH)
+  if (settings_get()->heart_rate != HEART_RATE_LIVE) return;
+  int16_t bpm =
+    (int16_t)health_service_peek_current_value(HealthMetricHeartRateRawBPM);
+  if (bpm <= 0) return;   /* off the wrist: the minute's poll clears the heart */
+  time_t now = time(NULL);
+  s_hr_at = now;
+  s_hr_live_at = now;
+  uint64_t ms = now_ms();
+  if (ms - s_hr_drawn_ms < HR_LIVE_GAP_MS) return;
+  s_hr_drawn_ms = ms;
+  set_heart_rate(bpm);
 #endif
 }
 
@@ -657,12 +735,12 @@ void face_on_battery(BatteryChargeState s) {
 }
 
 #if defined(PBL_HEALTH)
-/* Only arrives while main.c is subscribed for live heart rate. Steps
- * wait for the minute tick either way. */
+/* Only arrives while main.c is subscribed, for the heart to follow each
+ * reading. Steps wait for the minute tick either way. */
 void face_on_health(HealthEventType event) {
   switch (event) {
     case HealthEventHeartRateUpdate:
-      poll_heart_rate();
+      live_heart_rate();
       break;
     case HealthEventSleepUpdate:
       poll_sleeping();
@@ -694,13 +772,6 @@ static void spot_done(void *context) {
  * under the length of a throw, so a second flick still rolls again. */
 #define FLICK_COOLDOWN_MS 500
 static uint64_t s_flick_ms;
-
-static uint64_t now_ms(void) {
-  time_t s;
-  uint16_t ms;
-  time_ms(&s, &ms);
-  return (uint64_t)s * 1000 + ms;
-}
 
 /* A wrist flick throws the dice. With "D20 first" on, that is one big
  * D20 alone across the tray for a random 1..20. The time dice are hidden until the result has been shown; they
