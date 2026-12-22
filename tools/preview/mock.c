@@ -10,7 +10,7 @@
 FILE *g_out;
 static GColor s_fill, s_stroke, s_text;
 static int s_width = 1;
-static int s_ox, s_oy;   /* current layer origin (absolute) */
+static int s_ox, s_oy;   /* where the current layer's coordinates start (absolute) */
 
 GFont fonts_get_system_font(const char *key) { return key; }
 GPoint grect_center_point(const GRect *r) { return GPoint(r->origin.x + r->size.w / 2, r->origin.y + r->size.h / 2); }
@@ -97,24 +97,46 @@ void graphics_draw_bitmap_in_rect(GContext *c, const GBitmap *b, GRect r) {
   fputc('\n', g_out);
 }
 
-struct Layer { GRect frame; LayerUpdateProc proc; Layer *kids[8]; int nk; };
-Layer *layer_create(GRect f) { Layer *l = calloc(1, sizeof(Layer)); l->frame = f; return l; }
+struct Layer { GRect frame, bounds; LayerUpdateProc proc; Layer *kids[8]; int nk; };
+Layer *layer_create(GRect f) {
+  Layer *l = calloc(1, sizeof(Layer));
+  l->frame = f; l->bounds = GRect(0, 0, f.size.w, f.size.h);
+  return l;
+}
 void layer_destroy(Layer *l) { free(l); }
 void layer_set_update_proc(Layer *l, LayerUpdateProc p) { l->proc = p; }
 void layer_add_child(Layer *p, Layer *c) { p->kids[p->nk++] = c; }
 void layer_mark_dirty(Layer *l) {}
-GRect layer_get_bounds(const Layer *l) { return GRect(0, 0, l->frame.size.w, l->frame.size.h); }
+GRect layer_get_bounds(const Layer *l) { return l->bounds; }
+GRect layer_get_frame(const Layer *l) { return l->frame; }
+void layer_set_frame(Layer *l, GRect f) { l->frame = f; }
+void layer_set_bounds(Layer *l, GRect b) { l->bounds = b; }
 struct Window { Layer *root; GColor bg; };
 Layer *window_get_root_layer(const Window *w) { return w->root; }
 void window_set_background_color(Window *w, GColor c) { w->bg = c; }
 
-void mock_render_layer(Layer *l, int ox, int oy) {
-  ox += l->frame.origin.x; oy += l->frame.origin.y;
-  fprintf(g_out, "BEGIN %d %d %d %d\n", ox, oy, l->frame.size.w, l->frame.size.h);
+/* As PebbleOS renders a layer tree (layer_render_tree): a layer's frame
+ * is in its parent's coordinates and clips it and its children, its
+ * drawing starts at frame.origin + bounds.origin, and a layer with
+ * nothing left to draw into is skipped along with its children. The log
+ * has absolute coordinates, and BEGIN gives the clip. Nothing clears the
+ * screen between frames: like the framebuffer, it keeps what was drawn. */
+static void render_layer(Layer *l, int ox, int oy, int cx0, int cy0, int cx1, int cy1) {
+  int fx = ox + l->frame.origin.x, fy = oy + l->frame.origin.y;
+  if (fx > cx0) cx0 = fx;
+  if (fy > cy0) cy0 = fy;
+  if (fx + l->frame.size.w < cx1) cx1 = fx + l->frame.size.w;
+  if (fy + l->frame.size.h < cy1) cy1 = fy + l->frame.size.h;
+  if (cx1 <= cx0 || cy1 <= cy0) return;
+  ox = fx + l->bounds.origin.x; oy = fy + l->bounds.origin.y;
+  fprintf(g_out, "BEGIN %d %d %d %d\n", cx0, cy0, cx1 - cx0, cy1 - cy0);
   s_ox = ox; s_oy = oy;
   if (l->proc) l->proc(l, NULL);
   fprintf(g_out, "END\n");
-  for (int i = 0; i < l->nk; i++) mock_render_layer(l->kids[i], ox, oy);
+  for (int i = 0; i < l->nk; i++) render_layer(l->kids[i], ox, oy, cx0, cy0, cx1, cy1);
+}
+void mock_render(Layer *root) {
+  render_layer(root, 0, 0, 0, 0, PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT);
 }
 
 int32_t sin_lookup(int32_t a) { return (int32_t)lround(sin(a * 2 * M_PI / TRIG_MAX_ANGLE) * TRIG_MAX_RATIO); }
@@ -157,9 +179,12 @@ static double curve(AnimationCurve c, double p) {
     default: return p;
   }
 }
-/* Advance all animations by dt ms; returns number still running. */
+unsigned long g_now_ms = 1000000;
+
+/* Advance the clock and all animations by dt ms; returns number still running. */
 int mock_anim_step(uint32_t dt) {
   int live = 0;
+  g_now_ms += dt;
   for (int i = 0; i < MAX_ANIMS; i++) {
     Animation *a = s_anims[i]; if (!a) continue;
     a->t += dt;
@@ -191,7 +216,6 @@ int mock_fire_timers(void) {
   }
   return n;
 }
-unsigned long g_now_ms = 1000000;
 uint16_t time_ms(time_t *t, uint16_t *ms) {
   if (t) *t = (time_t)(g_now_ms / 1000);
   if (ms) *ms = (uint16_t)(g_now_ms % 1000);
@@ -204,7 +228,8 @@ HealthValue health_service_sum_today(HealthMetric m) {
 }
 int g_hr = 72;
 HealthValue health_service_peek_current_value(HealthMetric m) { return g_hr; }
-HealthActivityMask health_service_peek_current_activities(void) { return 0; }
+int g_activities = 0;
+HealthActivityMask health_service_peek_current_activities(void) { return g_activities; }
 
 struct DictionaryIterator { Tuple *t[8]; int n; };
 Tuple *dict_find(const DictionaryIterator *it, uint32_t key) {

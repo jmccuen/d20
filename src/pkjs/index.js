@@ -6,16 +6,18 @@
  *
  * Fetches current weather from Open-Meteo (no API key required) using
  * the phone's geolocation and forwards the temperature to the watch
- * via AppMessage. Fires on launch and re-fetches every 30 minutes
- * while the watchface is active. The JS context dies when the
- * watchface is dismissed, so on next launch we fetch again.
+ * via AppMessage. Fires on launch and re-fetches while the watchface is
+ * active, as often as the "Check the weather" setting says. The watch is
+ * only told when the weather has changed since it was last told: a
+ * message wakes it and its radio. The JS context dies when the watchface
+ * is dismissed, so on next launch we fetch and send again.
  */
 
 var Clay = require('./clay');
 var clayConfig = require('./config');
 var clay = new Clay(clayConfig);
 
-var WEATHER_REFRESH_MS = 30 * 60 * 1000;
+var DEFAULT_REFRESH_MIN = 30;
 
 /* Open-Meteo reports WMO weather codes; the watch has six icons, in the
  * order of the WeatherIcon enum in src/c/widgets.h. */
@@ -30,6 +32,23 @@ function iconForWmoCode(code) {
   if (code >= 51 && code <= 82) return ICON_RAIN;
   return ICON_CLOUDY;   /* 3 overcast, 45/48 fog, anything unknown */
 }
+
+/* The WEATHER_INTERVAL setting, which only this file uses: Clay keeps
+ * the saved settings in localStorage under their message keys. */
+function refreshMs() {
+  var minutes = DEFAULT_REFRESH_MIN;
+  try {
+    var saved = JSON.parse(localStorage.getItem('clay-settings')) || {};
+    var chosen = parseInt(saved.WEATHER_INTERVAL, 10);
+    if (chosen >= 5 && chosen <= 24 * 60) minutes = chosen;
+  } catch (e) {
+    console.log('weather interval unreadable: ' + e);
+  }
+  return minutes * 60 * 1000;
+}
+
+/* What the watch was last told, as "temp/icon". */
+var lastSent = null;
 
 function fetchWeather() {
   if (!navigator.geolocation) {
@@ -55,9 +74,17 @@ function fetchWeather() {
           var data = JSON.parse(xhr.responseText);
           var temp = Math.round(data.current_weather.temperature);
           var icon = iconForWmoCode(data.current_weather.weathercode);
+          var report = temp + '/' + icon;
+          if (report === lastSent) {
+            console.log('weather unchanged: ' + temp + 'C');
+            return;
+          }
           Pebble.sendAppMessage(
             { 'WEATHER_TEMP': temp, 'WEATHER_CODE': icon },
-            function onSent() { console.log('weather sent: ' + temp + 'C'); },
+            function onSent() {
+              lastSent = report;
+              console.log('weather sent: ' + temp + 'C');
+            },
             function onFail(e) {
               console.log('weather send failed: ' + JSON.stringify(e));
             }
@@ -74,12 +101,31 @@ function fetchWeather() {
       console.log('geolocation error: ' + err.message);
     },
     /* A recent, coarse fix is plenty for weather: no GPS wake-up. */
-    { timeout: 15000, maximumAge: WEATHER_REFRESH_MS, enableHighAccuracy: false }
+    { timeout: 15000, maximumAge: refreshMs(), enableHighAccuracy: false }
   );
+}
+
+var refreshTimer = null;
+
+/* One timer at a time, re-read from the setting every time it is set. */
+function scheduleRefresh() {
+  if (refreshTimer !== null) clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(function onRefresh() {
+    refreshTimer = null;
+    fetchWeather();
+    scheduleRefresh();
+  }, refreshMs());
 }
 
 Pebble.addEventListener('ready', function onReady() {
   console.log('pkjs ready');
   fetchWeather();
-  setInterval(fetchWeather, WEATHER_REFRESH_MS);
+  scheduleRefresh();
+});
+
+/* The config page was saved: the interval may have changed. Deferred so
+ * that Clay's own handler for this event has stored the new settings
+ * whichever of the two runs first. */
+Pebble.addEventListener('webviewclosed', function onConfigClosed() {
+  setTimeout(scheduleRefresh, 0);
 });

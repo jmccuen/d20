@@ -3,10 +3,17 @@
  *
  * This file owns the connection between PebbleOS services and the watchface
  * state in face.c. It should stay thin: subscribe, forward, unsubscribe.
+ *
+ * Two subscriptions follow the settings (prv_sync_services), because a
+ * subscription is a reason for the system to wake the app: wrist flicks
+ * only while they roll the dice, and health events only while heart rate
+ * is shown as it changes. Everything else health-related is read by
+ * face.c on the minute tick.
  */
 
 #include <pebble.h>
 #include "face.h"
+#include "settings.h"
 
 static Window *s_window;
 
@@ -36,6 +43,40 @@ static void connection_handler(bool connected) {
   face_on_bluetooth(connected);
 }
 
+static void focus_handler(bool in_focus) {
+  face_on_focus(in_focus);
+}
+
+/* --- Subscriptions that follow the settings ----------------------------- */
+
+static bool s_tap_subscribed;
+#if defined(PBL_HEALTH)
+static bool s_health_subscribed;
+#endif
+
+static void prv_sync_services(void) {
+  const Settings *s = settings_get();
+
+  if (s->roll_on_shake != s_tap_subscribed) {
+    if (s->roll_on_shake) accel_tap_service_subscribe(tap_handler);
+    else accel_tap_service_unsubscribe();
+    s_tap_subscribed = s->roll_on_shake;
+  }
+
+#if defined(PBL_HEALTH)
+  if (s->hr_live && !s_health_subscribed) {
+    if (health_service_events_subscribe(health_handler, NULL)) {
+      s_health_subscribed = true;
+    } else {
+      APP_LOG(APP_LOG_LEVEL_WARNING, "HealthService subscription failed");
+    }
+  } else if (!s->hr_live && s_health_subscribed) {
+    health_service_events_unsubscribe();
+    s_health_subscribed = false;
+  }
+#endif
+}
+
 /* AppMessage inbox — pkjs pushes weather via WEATHER_TEMP, and the
  * config page pushes settings under their own keys. */
 static void inbox_received(DictionaryIterator *iter, void *context) {
@@ -46,6 +87,7 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
                     code_t ? (int16_t)code_t->value->int32 : -1);
   }
   face_on_settings(iter);
+  prv_sync_services();
 }
 
 static void inbox_dropped(AppMessageResult reason, void *context) {
@@ -76,16 +118,14 @@ static void prv_init(void) {
 
   tick_timer_service_subscribe(MINUTE_UNIT, tick_handler);
   battery_state_service_subscribe(battery_handler);
-  accel_tap_service_subscribe(tap_handler);
   connection_service_subscribe((ConnectionHandlers) {
     .pebble_app_connection_handler = connection_handler,
   });
-
-#if defined(PBL_HEALTH)
-  if (!health_service_events_subscribe(health_handler, NULL)) {
-    APP_LOG(APP_LOG_LEVEL_WARNING, "HealthService subscription failed");
-  }
-#endif
+  app_focus_service_subscribe_handlers((AppFocusHandlers) {
+    .did_focus = focus_handler,
+  });
+  /* face_init has loaded the settings by now. */
+  prv_sync_services();
 
   /* AppMessage: weather from pkjs and settings from the config page.
    * The inbox has room for every setting in one message. */
@@ -93,7 +133,7 @@ static void prv_init(void) {
   app_message_register_inbox_dropped(inbox_dropped);
   app_message_open(256, 64);
 
-  /* Push current state so layers render with real data on first paint. */
+  /* Push current state so the first paint has real data. */
   face_on_battery(battery_state_service_peek());
   face_on_bluetooth(connection_service_peek_pebble_app_connection());
 
@@ -104,10 +144,11 @@ static void prv_init(void) {
 
 static void prv_deinit(void) {
 #if defined(PBL_HEALTH)
-  health_service_events_unsubscribe();
+  if (s_health_subscribed) health_service_events_unsubscribe();
 #endif
+  app_focus_service_unsubscribe();
   connection_service_unsubscribe();
-  accel_tap_service_unsubscribe();
+  if (s_tap_subscribed) accel_tap_service_unsubscribe();
   battery_state_service_unsubscribe();
   tick_timer_service_unsubscribe();
   window_destroy(s_window);

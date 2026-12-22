@@ -22,10 +22,10 @@ void die_set_value(Die *die, int16_t value) {
   dice3d_rest_pose(die->type, value, &die->orient);
 }
 
-void die_draw_shadow(GContext *ctx, const Die *die) {
-  dice3d_draw_shadow(ctx, die);
+GRect die_bounds(const Die *die) {
+  return dice3d_bounds(die);
 }
 
-void die_draw(GContext *ctx, const Die *die) {
-  dice3d_draw(ctx, die);
+void dice_draw(GContext *ctx, const Die *const *dice, int n, GRect clip) {
+  dice3d_draw_set(ctx, dice, n, clip);
 }

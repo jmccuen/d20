@@ -3,20 +3,22 @@
 #include "face.h"
 extern FILE *g_out;
 extern struct tm g_tm;
-extern int g_steps, g_dist, g_sleep, g_hr;
+extern int g_steps, g_dist, g_sleep, g_hr, g_activities;
 extern bool g_24h;
 int mock_anim_step(uint32_t dt);
 int mock_fire_timers(void);
 extern unsigned long g_now_ms;
-void mock_render_layer(Layer *l, int ox, int oy);
+void mock_render(Layer *root);
 DictionaryIterator *mock_dict(int n, const uint32_t *keys, const char **vals);
 struct Window { Layer *root; GColor bg; };
 
 static struct Window s_win;
 
+/* A redraw, as the watch does one: only what the face marked is drawn,
+ * on top of what the last frame left. */
 static void frame(const char *name) {
   fprintf(g_out, "FRAME %s\n", name);
-  mock_render_layer(s_win.root, 0, 0);
+  mock_render(s_win.root);
 }
 
 static void set_date(int mon, int mday) {   /* 2026; mon 0-based */
@@ -54,7 +56,7 @@ static int s_n;
 static char s_asset[32];
 static void begin(const char *asset) { snprintf(s_asset, sizeof(s_asset), "%s", asset); s_n = 0; }
 static void shot(void) { char n[48]; sprintf(n, "%s_%03d", s_asset, s_n++); frame(n); }
-static void hold(int ms) { for (int t = 0; t < ms; t += 33) shot(); }
+static void hold(int ms) { for (int t = 0; t < ms; t += 33) { g_now_ms += 33; shot(); } }
 static void play(void) { do shot(); while (mock_anim_step(33)); shot(); }
 
 /* One moment of someone's day: date, time and every stat. */
@@ -194,6 +196,9 @@ int main(int argc, char **argv) {
     do { sprintf(n, "t%03d", i++); frame(n); } while (mock_anim_step(33));
     sprintf(n, "t%03d", i++); frame(n);
   } else if (!strcmp(mode, "store")) {
+    /* The store shows the dice rolling at every battery level. */
+    { uint32_t k[] = { MESSAGE_KEY_LOW_POWER }; const char *off[] = { "0" };
+      face_on_settings(mock_dict(1, k, off)); }
     /*                     mon day  h   m  steps batt temp icon  hr sleep */
     static const Scene
       wed   = {  4, 27, 10,  8,  4287, 88,  22, 1,  72, 7 },
@@ -259,6 +264,91 @@ int main(int argc, char **argv) {
     set_time(10, 28); face_on_tick(&g_tm, MINUTE_UNIT); FRAMES("hour: minute tick (tumble)");
     set_time(11, 0); face_on_tick(&g_tm, MINUTE_UNIT | HOUR_UNIT); FRAMES("hour: hour tick (throw)");
     tap();                                  FRAMES("flick off: flick (nothing)");
+  } else if (!strcmp(mode, "soak")) {
+    /* Every kind of change in a shuffled order, often before the last one
+     * has finished animating, with a frame after every step. verify.sh
+     * runs this twice, once repainting only what changed and once
+     * repainting everything, and compares the frames. */
+    unsigned r = 2463534242u;
+    #define RND(n) ((int)(((r = r * 1664525u + 1013904223u) >> 8) % (unsigned)(n)))
+    #define SET1(key, val) do { uint32_t k1[] = { key }; char b1[8]; const char *v1[] = { b1 }; \
+      sprintf(b1, "%d", (val)); face_on_settings(mock_dict(1, k1, v1)); } while (0)
+    int events = argc > 3 ? atoi(argv[3]) : 160;
+    int h = 10, m = 25, yday = 146, n = 0;
+    bool bt = true;
+    char name[16];
+    for (int i = 0; i < events; i++) {
+      bool tick = false;
+      TimeUnits units = MINUTE_UNIT;
+      switch (RND(16)) {
+        case 0: case 1: case 2:                       /* a minute passes */
+          tick = true; break;
+        case 3:                                       /* the hour is about to turn */
+          m = 58; tick = true; break;
+        case 4:                                       /* midnight is */
+          h = 23; m = 58; tick = true; break;
+        case 5: case 6:                               /* a flick */
+          tap(); break;
+        case 7:                                       /* a walk */
+          g_steps += RND(1800); g_dist = g_steps * 3 / 4; tick = true; break;
+        case 8: {
+          int pct = RND(101);
+          bool plugged = RND(4) == 0;
+          face_on_battery((BatteryChargeState){ .charge_percent = pct, .is_plugged = plugged }); break;
+        }
+        case 9: {
+          int temp = RND(60) - 15;
+          face_on_weather(temp, RND(6)); break;
+        }
+        case 10:
+          g_hr = RND(5) ? 48 + RND(140) : 0; face_on_health(HealthEventHeartRateUpdate); break;
+        case 11:
+          bt = !bt; face_on_bluetooth(bt); break;
+        case 12:                                      /* asleep, awake */
+          g_activities = g_activities ? 0 : HealthActivitySleep;
+          face_on_health(HealthEventSleepUpdate); break;
+        case 13:
+          g_sleep = RND(4) ? RND(10 * 3600) : 0; tick = true; break;
+        case 14:                                      /* the D20 has been on show long enough */
+          mock_fire_timers(); break;
+        default:
+          switch (RND(11)) {
+            case 0: SET1(MESSAGE_KEY_THEME, RND(4)); break;
+            case 1: SET1(MESSAGE_KEY_DICE_STYLE, RND(8)); break;
+            case 2: SET1(MESSAGE_KEY_DISTANCE_UNIT, RND(3)); break;
+            case 3: SET1(MESSAGE_KEY_HOUR_MODE, RND(3)); break;
+            case 4: SET1(MESSAGE_KEY_ADVENTURER, RND(6)); break;
+            case 5: SET1(MESSAGE_KEY_FLICK_D20, RND(2)); break;
+            case 6: SET1(MESSAGE_KEY_AUTO_ROLL, RND(3)); break;
+            case 7: SET1(MESSAGE_KEY_ALWAYS_D20, RND(2)); break;
+            case 8: SET1(MESSAGE_KEY_LOW_POWER, RND(2)); break;
+            case 9: SET1(MESSAGE_KEY_FAMILIAR, RND(6)); break;
+            default: SET1(MESSAGE_KEY_STEP_GOAL, 2000 + 1000 * RND(12)); break;
+          }
+          break;
+      }
+      if (tick) {
+        if (++m >= 60) {
+          m = 0; units |= HOUR_UNIT;
+          if (++h >= 24) { h = 0; yday = (yday + 1) % 365; units |= DAY_UNIT; g_steps = 0; g_dist = 0; }
+        }
+        g_tm.tm_yday = yday; g_tm.tm_mday = 1 + yday % 28; g_tm.tm_mon = yday / 31; g_tm.tm_wday = yday % 7;
+        set_time(h, m);
+        face_on_tick(&g_tm, units);
+      }
+      /* One event in three is cut short by the next. A frame is only
+       * looked at after an animation step: a roll changes its die when it
+       * starts and marks it on its first frame, so in between the two
+       * runs differ by design (one has not repainted the die yet). */
+      int limit = RND(3) ? 400 : 1 + RND(12);
+      int k = 0, live;
+      do {
+        live = mock_anim_step(33);
+        sprintf(name, "s%05d", n++); frame(name);
+      } while (live && ++k < limit);
+    }
+    #undef RND
+    #undef SET1
   } else if (!strcmp(mode, "throw24")) {
     hour_mode("2"); set_time(22, 47); face_on_tick(&g_tm, MINUTE_UNIT | HOUR_UNIT); settle();
     tap();

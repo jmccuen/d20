@@ -17,20 +17,28 @@
 
 #include "tumble.h"
 #include "dice3d.h"
+#include "paint.h"
 
 #define DUR_QUICK_MS  700
 #define DUR_SHAKE_MS  260
 
+/* The die turns in place, so its rectangle is all that changes: as much
+ * of it as is on the stage, or a die near the stage's edge would have
+ * its neighbours repainted for nothing. */
+static void mark(const TumbleHandle *h) {
+  paint_mark(rect_clip(rect_offset(die_bounds(h->die), h->stage.origin), h->stage));
+}
+
 static void tumble_update(Animation *anim, const AnimationProgress p) {
   TumbleHandle *h = (TumbleHandle *)animation_get_context(anim);
-  if (!h || !h->die || !h->layer) return;
+  if (!h || !h->die) return;
 
   int32_t remaining = ANIMATION_NORMALIZED_MAX - p;
   int32_t angle = (int32_t)((int64_t)h->angle * remaining
                             / ANIMATION_NORMALIZED_MAX);
   dice3d_rotate(h->axis, angle, &h->target_pose, &h->die->orient);
   h->die->moving = true;
-  layer_mark_dirty(h->layer);
+  mark(h);
 }
 
 static void tumble_teardown(Animation *anim) {
@@ -38,7 +46,7 @@ static void tumble_teardown(Animation *anim) {
   if (!h || !h->die) return;
   die_set_value(h->die, h->target_value);
   h->anim = NULL;
-  if (h->layer) layer_mark_dirty(h->layer);
+  mark(h);
 }
 
 static const AnimationImplementation s_impl = {
@@ -47,9 +55,9 @@ static const AnimationImplementation s_impl = {
   .teardown = tumble_teardown,
 };
 
-void tumble_init(TumbleHandle *h, Die *die, Layer *layer) {
+void tumble_init(TumbleHandle *h, Die *die, GRect stage) {
   h->die          = die;
-  h->layer        = layer;
+  h->stage        = stage;
   h->target_value = die->value;
   h->anim         = NULL;
 }
@@ -80,7 +88,7 @@ void tumble_start(TumbleHandle *h, TumbleKind kind, int16_t target_value) {
   Animation *anim = animation_create();
   if (!anim) {
     die_set_value(die, target_value);
-    layer_mark_dirty(h->layer);
+    mark(h);
     return;
   }
 

@@ -15,6 +15,7 @@
 #   tools/preview/run.sh throw24    # throw with the 24-hour D20
 #   tools/preview/run.sh static gabbro   # same, on the round Pebble Round 2
 #   SCALE=1 tools/preview/run.sh store emery   # store frames; then store.py
+#   CFLAGS=-DFAST_MOVING=0 tools/preview/run.sh throw   # with a compile-time switch
 #
 # Output: tools/preview/build/<platform>/<scenario>/
 set -euo pipefail
@@ -34,7 +35,7 @@ case "$platform" in
   gabbro) plat="-DPBL_ROUND -DPBL_DISPLAY_WIDTH=260 -DPBL_DISPLAY_HEIGHT=260" ;;
   *)      plat="" ;;
 esac
-$CC $plat -std=c11 -O1 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function \
+$CC $plat ${CFLAGS:-} -std=c11 -O1 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function \
   -Wno-missing-field-initializers \
   -I"$build" -I"$here" -I"$root/src/c" \
   -o "$build/preview.exe" "$here/preview.c" "$here/mock.c" $srcs

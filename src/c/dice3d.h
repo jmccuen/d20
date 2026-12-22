@@ -45,5 +45,12 @@ void dice3d_delta(const DieMat *from, const DieMat *to,
  * the circle inscribed in it). Shadows are kept on it. */
 void dice3d_set_felt(GRect felt, bool round);
 
-void dice3d_draw_shadow(GContext *ctx, const Die *die);
-void dice3d_draw(GContext *ctx, const Die *die);
+/* Everything a die can draw, shadow included, whichever way it is
+ * turned: in the coordinates of its centre. */
+GRect dice3d_bounds(const Die *die);
+
+/* Draws the dice whose bounds touch `clip`: every shadow first, so no
+ * shadow lands on another die, then the dice in the order given (a
+ * later die draws over an earlier one). At most DICE3D_MAX_SET dice. */
+#define DICE3D_MAX_SET 3
+void dice3d_draw_set(GContext *ctx, const Die *const *dice, int n, GRect clip);

@@ -44,7 +44,10 @@ void die_init(Die *die, DieType type, GPoint center, int16_t radius,
 /* Snap to `value`: rest pose, not moving. */
 void die_set_value(Die *die, int16_t value);
 
-/* Two passes so a die's shadow never lands on top of another die:
- * draw every shadow first, then every die. */
-void die_draw_shadow(GContext *ctx, const Die *die);
-void die_draw(GContext *ctx, const Die *die);
+/* The rectangle a die and its shadow stay inside while it turns in
+ * place: what to repaint when it changes. Layer-local coordinates. */
+GRect die_bounds(const Die *die);
+
+/* Draws the dice that touch `clip`, shadows under all of them, a later
+ * die over an earlier one. */
+void dice_draw(GContext *ctx, const Die *const *dice, int n, GRect clip);

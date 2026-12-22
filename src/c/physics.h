@@ -15,10 +15,11 @@
 #include <pebble.h>
 #include "die.h"
 
-/* tray_bounds is the felt, in stage coordinates. round_tray: the felt
- * is the circle inscribed in tray_bounds (Pebble Round). Homes are the
- * dice's centres at the time of the call. */
-void physics_init(Layer *stage_layer,
+/* stage is the dice stage in the window: a throw repaints all of it
+ * every frame. tray_bounds is the felt, in stage coordinates.
+ * round_tray: the felt is the circle inscribed in tray_bounds (Pebble
+ * Round). Homes are the dice's centres at the time of the call. */
+void physics_init(GRect stage,
                   Die *hour, Die *tens, Die *ones,
                   GRect tray_bounds, bool round_tray);
 void physics_deinit(void);

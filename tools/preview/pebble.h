@@ -87,6 +87,9 @@ void layer_set_update_proc(Layer *l, LayerUpdateProc p);
 void layer_add_child(Layer *parent, Layer *child);
 void layer_mark_dirty(Layer *l);
 GRect layer_get_bounds(const Layer *l);
+GRect layer_get_frame(const Layer *l);
+void layer_set_frame(Layer *l, GRect frame);
+void layer_set_bounds(Layer *l, GRect bounds);
 typedef struct Window Window;
 Layer *window_get_root_layer(const Window *w);
 void window_set_background_color(Window *w, GColor c);
@@ -143,7 +146,8 @@ typedef struct DictionaryIterator DictionaryIterator;
 Tuple *dict_find(const DictionaryIterator *it, uint32_t key);
 enum { MESSAGE_KEY_THEME = 1, MESSAGE_KEY_DICE_STYLE, MESSAGE_KEY_TEMP_UNIT, MESSAGE_KEY_DISTANCE_UNIT,
        MESSAGE_KEY_FAMILIAR, MESSAGE_KEY_STEP_GOAL, MESSAGE_KEY_HOUR_MODE, MESSAGE_KEY_WEATHER_TEMP,
-       MESSAGE_KEY_WEATHER_CODE, MESSAGE_KEY_AUTO_ROLL, MESSAGE_KEY_ROLL_ON_SHAKE, MESSAGE_KEY_ALWAYS_D20, MESSAGE_KEY_FLICK_D20, MESSAGE_KEY_ADVENTURER };
+       MESSAGE_KEY_WEATHER_CODE, MESSAGE_KEY_AUTO_ROLL, MESSAGE_KEY_ROLL_ON_SHAKE, MESSAGE_KEY_ALWAYS_D20, MESSAGE_KEY_FLICK_D20, MESSAGE_KEY_ADVENTURER,
+       MESSAGE_KEY_LOW_POWER, MESSAGE_KEY_HR_LIVE };
 bool clock_is_24h_style(void);
 
 bool persist_exists(uint32_t key);

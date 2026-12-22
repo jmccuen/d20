@@ -70,6 +70,10 @@ typedef struct {
   bool     always_d20;     /* 12-hour time on a D20 (1..12) instead of a D12 */
   bool     flick_d20;      /* a flick rolls a random D20 before the time dice */
   uint8_t  adventurer;     /* Adventurer: who walks the trail */
+  /* These two sit in what was padding, which blobs stored before they
+   * existed hold as zeros: false has to be the default for both. */
+  bool     roll_when_low;  /* keep rolling and walking on a low battery */
+  bool     hr_live;        /* heart rate as it changes, not once a minute */
 } Settings;
 
 /* Reads persisted settings (or defaults). Call once at startup. */

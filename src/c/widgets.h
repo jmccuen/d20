@@ -46,3 +46,9 @@ void widgets_draw_familiar(GContext *ctx, GPoint c, bool bluetooth, bool on_page
  *             temperature written on the cloud */
 void widgets_draw_heart(GContext *ctx, GPoint c, const char *bpm);
 void widgets_draw_weather(GContext *ctx, GPoint c, uint8_t icon, const char *temp);
+
+/* The rectangle each of those stays inside, number included: what to
+ * repaint when it changes. */
+GRect widgets_familiar_bounds(GPoint c);
+GRect widgets_heart_bounds(GPoint c);
+GRect widgets_weather_bounds(GPoint c);

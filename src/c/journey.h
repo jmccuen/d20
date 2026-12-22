@@ -13,8 +13,9 @@
  * The scene's geometry comes from face.c's layout, so the same code
  * serves the rectangular and round faces. journey.c owns the walk
  * animation and the scene bitmaps; face.c calls journey_set_*() when
- * inputs change, journey_draw_glow() before the sky and journey_draw()
- * after it, from the info layer's update proc.
+ * inputs change, and each change marks its own part of the scene for
+ * repainting (paint.h). face.c draws journey_draw_glow() before the sky
+ * and journey_draw() after it, when it paints the info scene.
  */
 
 #pragma once
@@ -23,6 +24,7 @@
 #include "theme.h"
 
 typedef struct {
+  GRect   scene;        /* everything the scene draws is inside this */
   GPoint  camp;         /* bottom-centre of the burnt-out campfire */
   GPoint  fire;         /* bottom-centre of the lit campfire */
 
@@ -55,13 +57,21 @@ typedef struct {
   ThemeRole glow;       /* firelight on that surface */
 } JourneyGeom;
 
-void journey_init(Layer *layer, int32_t step_goal);
+/* origin: where the scene's coordinates start in the window. */
+void journey_init(GPoint origin, int32_t step_goal);
 void journey_deinit(void);
 void journey_set_geometry(const JourneyGeom *geom);
 
 void journey_set_steps(int32_t steps);
 void journey_set_goal(int32_t goal);
 void journey_set_sleeping(bool sleeping);
+
+/* What is written on the flag: today's steps or distance, formatted by
+ * the caller in the user's units. */
+void journey_set_label(const char *label);
+
+/* false: the adventurer is moved to a new place without walking there. */
+void journey_set_animated(bool animated);
 
 /* Today's total sleep duration in seconds. 0 = no data (shown as "—"). */
 void journey_set_sleep_seconds(int32_t seconds);
@@ -74,8 +84,6 @@ void journey_set_adventurer(uint8_t who);
 void journey_set_battery(uint8_t pct);
 
 /* The firelight, drawn under everything else in the scene (and under
- * the sky). */
-void journey_draw_glow(GContext *ctx);
-
-/* trail_label is formatted by the caller in the user's units. */
-void journey_draw(GContext *ctx, const char *trail_label);
+ * the sky). Both draw only what touches `clip`. */
+void journey_draw_glow(GContext *ctx, GRect clip);
+void journey_draw(GContext *ctx, GRect clip);

@@ -39,6 +39,9 @@
       "ALWAYS_D20",
       "FLICK_D20",
       "ADVENTURER",
+      "LOW_POWER",
+      "HR_LIVE",
+      "WEATHER_INTERVAL",
       "WEATHER_TEMP",
       "WEATHER_CODE"
     ],

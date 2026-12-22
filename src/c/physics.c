@@ -36,6 +36,7 @@
 
 #include "physics.h"
 #include "dice3d.h"
+#include "paint.h"
 #include <stdlib.h>
 
 #define MAX_BODIES   3
@@ -108,7 +109,7 @@ typedef struct {
 static Body       s_bodies[MAX_BODIES];
 static Die       *s_time_dice[MAX_BODIES];
 static int        s_count = MAX_BODIES;   /* bodies in this throw: 3, or 1 */
-static Layer     *s_stage_layer;
+static GRect      s_stage;
 static GRect      s_tray;
 static bool       s_round;
 static Animation *s_anim;
@@ -310,14 +311,20 @@ static int32_t try_seed(uint32_t seed) {
   s_last_move = 0;
   for (int k = 0; k < STEPS; k++) {
     sim_step();
+    bool live = false;
     for (int i = 0; i < s_count; i++) {
       Body *b = &s_bodies[i];
       int32_t d = len_q8(b->px - lx[i], b->py - ly[i]);
       if (d > 0) s_last_move = k + 1;
+      if (d > 0 || b->vx != 0 || b->vy != 0) live = true;
       b->travel += d;
       lx[i] = b->px;
       ly[i] = b->py;
     }
+    /* Nothing moved and nothing is moving: every later step is the same
+     * as this one. Most throws stop well short of the horizon, and all
+     * of this runs before the first frame of a flick is shown. */
+    if (!live) break;
   }
   int32_t score = 0;
   for (int i = 0; i < s_count; i++) {
@@ -469,7 +476,7 @@ static void anim_update(Animation *anim, AnimationProgress p) {
     s_steps_done++;
   }
   apply_frame();
-  layer_mark_dirty(s_stage_layer);
+  paint_mark(s_stage);
 }
 
 static void anim_teardown(Animation *anim) {
@@ -481,7 +488,7 @@ static void anim_teardown(Animation *anim) {
     die_set_value(b->die, b->die->value);
   }
   s_anim = NULL;
-  layer_mark_dirty(s_stage_layer);
+  paint_mark(s_stage);
 }
 
 static const AnimationImplementation s_impl = {
@@ -492,9 +499,9 @@ static const AnimationImplementation s_impl = {
 
 /* --- Public API --------------------------------------------------------- */
 
-void physics_init(Layer *stage_layer, Die *hour, Die *tens, Die *ones,
+void physics_init(GRect stage, Die *hour, Die *tens, Die *ones,
                   GRect tray_bounds, bool round_tray) {
-  s_stage_layer = stage_layer;
+  s_stage       = stage;
   s_tray        = tray_bounds;
   s_round       = round_tray;
   s_time_dice[0] = hour;
@@ -548,7 +555,7 @@ static void start_throw(Die **dice, const int16_t *values, int count) {
       s_bodies[i].die->center = GPoint(s_bodies[i].home_x, s_bodies[i].home_y);
       die_set_value(s_bodies[i].die, values[i]);
     }
-    layer_mark_dirty(s_stage_layer);
+    paint_mark(s_stage);
     return;
   }
   animation_set_implementation(anim, &s_impl);

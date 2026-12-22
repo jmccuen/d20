@@ -29,10 +29,14 @@
  *
  * No depth buffer: the solids are convex, so visible faces never overlap.
  *
+ * Dice are drawn as a set (dice3d_draw_set): each die that touches the
+ * clip is transformed once, then every shadow is drawn, then every die.
+ *
  * Vertex / face tables come from tools/gen_dice.py (dice_tables.h).
  */
 
 #include "dice3d.h"
+#include "paint.h"
 #include "theme.h"
 
 #define UNIT       4096    /* 1.0 in model fixed point */
@@ -81,8 +85,17 @@ typedef struct {
  * px, on top of half the stroke width. Keeps the time off the edges. */
 #define GLYPH_MARGIN_PX   1
 
+/* A moving die's frames are each on screen for a thirtieth of a second:
+ * they are drawn without anti-aliasing and with a hairline silhouette,
+ * which is a good part of the cost of a frame. 0 draws a moving die
+ * exactly like a settled one. */
+#ifndef FAST_MOVING
+#define FAST_MOVING 1
+#endif
+
 /* Stroke weights. */
 #define STROKE_SILHOUETTE   2
+#define STROKE_SILHOUETTE_MOVING 1
 #define STROKE_CREASE       1
 #define STROKE_ACTIVE       3
 #define STROKE_SIDE         1
@@ -336,6 +349,7 @@ typedef struct {
   GPoint   px[MAX_VERTS];     /* final screen pixels */
   int32_t  area2[MAX_FACES];  /* 2 x projected area, Q4 px^2 */
   uint32_t visible;           /* bit f set = face f drawn */
+  uint32_t edge_out[MAX_VERTS]; /* bit b of [a]: a drawn face has the edge a -> b */
 } Scene;
 
 /* Perspective projection of a camera-space point to Q4 px (y up),
@@ -374,6 +388,42 @@ static void scene_build(const Die *die, Scene *sc) {
     sc->area2[f] = a2;
     if (a2 > AREA2_MIN) sc->visible |= 1u << f;
   }
+
+  memset(sc->edge_out, 0, sizeof(sc->edge_out));
+  for (int f = 0; f < m->n_faces; f++) {
+    if (!(sc->visible & (1u << f))) continue;
+    const DFace *face = &m->faces[f];
+    for (int k = 0; k < face->n; k++) {
+      sc->edge_out[face->v[k]] |= 1u << face->v[(k + 1) % face->n];
+    }
+  }
+}
+
+/* The outline of the drawn faces as one loop of vertices: the edges with
+ * no drawn face on their other side, chained end to end. Returns the
+ * number of vertices, 0 if those edges do not make a single loop. */
+static int scene_outline(const Scene *sc, uint8_t loop[MAX_VERTS]) {
+  uint8_t  next[MAX_VERTS];
+  uint32_t leaves = 0;        /* bit a: an outline edge leaves vertex a */
+  int count = 0, start = -1;
+  int n = sc->model.n_verts;
+  for (int a = 0; a < n; a++) {
+    for (int b = 0; b < n; b++) {
+      if (!(sc->edge_out[a] & (1u << b)) || (sc->edge_out[b] & (1u << a))) continue;
+      if (leaves & (1u << a)) return 0;
+      leaves |= 1u << a;
+      next[a] = (uint8_t)b;
+      count++;
+      if (start < 0) start = a;
+    }
+  }
+  if (count < 3) return 0;
+  int len = 0, v = start;
+  do {
+    loop[len++] = (uint8_t)v;
+    v = next[v];
+  } while (v != start && len < count && (leaves & (1u << v)));
+  return (v == start && len == count) ? len : 0;
 }
 
 static void fill_face(GContext *ctx, const Scene *sc, const DFace *face,
@@ -550,6 +600,11 @@ void dice3d_set_felt(GRect felt, bool round) {
   s_felt_round = round;
 }
 
+/* How far the shadow falls from the die with nothing in its way. */
+static GPoint shadow_reach(const Die *die) {
+  return GPoint(die->radius / 7 + 1, die->radius / 5 + 1);
+}
+
 /* The longest shadow, up to `want`, that keeps the die's shadow on the
  * felt: a die near the tray's wall casts a shorter one rather than
  * painting the wall and whatever is beyond it. */
@@ -576,44 +631,66 @@ static GPoint shadow_offset(const Die *die, GPoint want) {
   return GPoint(0, 0);
 }
 
-void dice3d_draw_shadow(GContext *ctx, const Die *die) {
-  Scene sc;
-  scene_build(die, &sc);
+/* The projection puts no vertex further from the centre than 1.021
+ * radii (a point of the unit sphere at z = 1 / CAM_DIST): a sixteenth of
+ * the radius covers that, 3 px the rounding and the silhouette stroke. */
+GRect dice3d_bounds(const Die *die) {
+  int16_t r = die->radius + die->radius / 16 + 3;
+  GPoint shadow = shadow_reach(die);
+  return GRect(die->center.x - r, die->center.y - r,
+               2 * r + 1 + shadow.x, 2 * r + 1 + shadow.y);
+}
 
+static void set_antialiased(GContext *ctx, const Die *die) {
+  graphics_context_set_antialiased(ctx, !(FAST_MOVING && die->moving));
+}
+
+static void draw_shadow(GContext *ctx, const Die *die, const Scene *sc) {
   /* The shadow is the die's own silhouette, slid down and to the right
    * (away from the light). */
-  GPoint offset = shadow_offset(die, GPoint(die->radius / 7 + 1, die->radius / 5 + 1));
-  graphics_context_set_antialiased(ctx, true);
+  GPoint offset = shadow_offset(die, shadow_reach(die));
+  set_antialiased(ctx, die);
   graphics_context_set_fill_color(ctx, theme_color(THEME_TRAY_SHADOW));
-  for (int f = 0; f < sc.model.n_faces; f++) {
-    if (!(sc.visible & (1u << f))) continue;
-    fill_face(ctx, &sc, &sc.model.faces[f], offset);
+
+  /* One fill of the outline. Face by face costs a fill per face, most
+   * of it hidden under the die, and anti-aliasing leaves a faint seam
+   * along every edge two faces share. */
+  uint8_t loop[MAX_VERTS];
+  int n = scene_outline(sc, loop);
+  if (n > 0) {
+    GPoint pts[MAX_VERTS];
+    for (int k = 0; k < n; k++) {
+      pts[k] = GPoint(sc->px[loop[k]].x + offset.x, sc->px[loop[k]].y + offset.y);
+    }
+    GPath path = {
+      .num_points = (uint32_t)n,
+      .points     = pts,
+      .rotation   = 0,
+      .offset     = { 0, 0 },
+    };
+    gpath_draw_filled(ctx, &path);
+    return;
+  }
+  for (int f = 0; f < sc->model.n_faces; f++) {
+    if (!(sc->visible & (1u << f))) continue;
+    fill_face(ctx, sc, &sc->model.faces[f], offset);
   }
 }
 
-void dice3d_draw(GContext *ctx, const Die *die) {
-  Scene sc;
-  scene_build(die, &sc);
-  const Model *m = &sc.model;
+static void draw_die(GContext *ctx, const Die *die, const Scene *sc) {
+  const Model *m = &sc->model;
 
-  graphics_context_set_antialiased(ctx, true);
+  set_antialiased(ctx, die);
 
-  /* Pass 1: fills. Remember each face's shade for the numeral pass, and
-   * which directed edges belong to a visible face. */
-  uint8_t  step[MAX_FACES];
-  uint32_t edge_out[MAX_VERTS];
-  memset(edge_out, 0, sizeof(edge_out));
-
+  /* Pass 1: fills. Remember each face's shade for the numeral pass. */
+  uint8_t step[MAX_FACES];
   for (int f = 0; f < m->n_faces; f++) {
-    if (!(sc.visible & (1u << f))) continue;
+    if (!(sc->visible & (1u << f))) continue;
     const DFace *face = &m->faces[f];
     step[f] = (uint8_t)shade_step(die, face);
     graphics_context_set_fill_color(ctx,
       theme_color((ThemeRole)(THEME_DIE_FACE_0 + step[f])));
-    fill_face(ctx, &sc, face, GPoint(0, 0));
-    for (int k = 0; k < face->n; k++) {
-      edge_out[face->v[k]] |= 1u << face->v[(k + 1) % face->n];
-    }
+    fill_face(ctx, sc, face, GPoint(0, 0));
   }
 
   /* Pass 2: creases — edges whose twin (b -> a) is also visible. Each
@@ -622,19 +699,21 @@ void dice3d_draw(GContext *ctx, const Die *die) {
   graphics_context_set_stroke_width(ctx, STROKE_CREASE);
   for (int a = 0; a < m->n_verts; a++) {
     for (int b = a + 1; b < m->n_verts; b++) {
-      if ((edge_out[a] & (1u << b)) && (edge_out[b] & (1u << a))) {
-        graphics_draw_line(ctx, sc.px[a], sc.px[b]);
+      if ((sc->edge_out[a] & (1u << b)) && (sc->edge_out[b] & (1u << a))) {
+        graphics_draw_line(ctx, sc->px[a], sc->px[b]);
       }
     }
   }
 
   /* Pass 3: silhouette — edges with no visible twin. */
   graphics_context_set_stroke_color(ctx, theme_color(THEME_DIE_OUTLINE));
-  graphics_context_set_stroke_width(ctx, STROKE_SILHOUETTE);
+  graphics_context_set_stroke_width(ctx, (FAST_MOVING && die->moving)
+                                           ? STROKE_SILHOUETTE_MOVING
+                                           : STROKE_SILHOUETTE);
   for (int a = 0; a < m->n_verts; a++) {
     for (int b = 0; b < m->n_verts; b++) {
-      if ((edge_out[a] & (1u << b)) && !(edge_out[b] & (1u << a))) {
-        graphics_draw_line(ctx, sc.px[a], sc.px[b]);
+      if ((sc->edge_out[a] & (1u << b)) && !(sc->edge_out[b] & (1u << a))) {
+        graphics_draw_line(ctx, sc->px[a], sc->px[b]);
       }
     }
   }
@@ -646,20 +725,39 @@ void dice3d_draw(GContext *ctx, const Die *die) {
    * most with that face's fill. */
   int32_t side_min_area2 = (int32_t)die->radius * die->radius * 90;
   for (int f = 0; f < m->n_faces; f++) {
-    if (!(sc.visible & (1u << f))) continue;
+    if (!(sc->visible & (1u << f))) continue;
     const DFace *face = &m->faces[f];
     int16_t label = face_label(die->type, die->value, face);
     bool underline = (label == 6 || label == 9);
     if (!die->moving && label == die->value) {
       graphics_context_set_stroke_color(ctx, theme_color(THEME_DIE_INK));
       graphics_context_set_stroke_width(ctx, STROKE_ACTIVE);
-      draw_numeral(ctx, die, &sc, face, label, GLYPH_FILL_ACTIVE,
+      draw_numeral(ctx, die, sc, face, label, GLYPH_FILL_ACTIVE,
                    STROKE_ACTIVE, false);
-    } else if (sc.area2[f] > side_min_area2) {
+    } else if (sc->area2[f] > side_min_area2) {
       graphics_context_set_stroke_color(ctx, contrast_ink(step[f]));
       graphics_context_set_stroke_width(ctx, STROKE_SIDE);
-      draw_numeral(ctx, die, &sc, face, label, GLYPH_FILL_SIDE,
+      draw_numeral(ctx, die, sc, face, label, GLYPH_FILL_SIDE,
                    STROKE_SIDE, underline);
     }
+  }
+}
+
+/* Static: three of these are too much for the app's stack. */
+static Scene s_scenes[DICE3D_MAX_SET];
+
+void dice3d_draw_set(GContext *ctx, const Die *const *dice, int n, GRect clip) {
+  bool drawn[DICE3D_MAX_SET];
+  if (n > DICE3D_MAX_SET) n = DICE3D_MAX_SET;
+  for (int i = 0; i < n; i++) {
+    drawn[i] = rect_touches(dice3d_bounds(dice[i]), clip);
+    if (drawn[i]) scene_build(dice[i], &s_scenes[i]);
+  }
+  /* All shadows first so no shadow lands on another die. */
+  for (int i = 0; i < n; i++) {
+    if (drawn[i]) draw_shadow(ctx, dice[i], &s_scenes[i]);
+  }
+  for (int i = 0; i < n; i++) {
+    if (drawn[i]) draw_die(ctx, dice[i], &s_scenes[i]);
   }
 }

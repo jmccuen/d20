@@ -1,12 +1,14 @@
 /*
- * face.c — owns FaceState, the layout and the layer tree.
+ * face.c — owns FaceState, the layout and the four views the face is
+ * painted from (page, ribbon, dice stage, info scene: see paint.h).
  *
- * The face_on_* functions update FaceState, then either mark layers
- * dirty or hand off to an animation. Layer update_procs read s_state
- * and the static Die instances and dispatch to the module draw
- * functions. All colours come from theme.c; all positions come from the
- * Layout built in layout_build() — one for rectangular screens (emery),
- * one for round (gabbro).
+ * The face_on_* functions update FaceState, then either mark what
+ * changed for repainting or hand off to an animation, which marks its
+ * own frames. The draw functions read s_state and the static Die
+ * instances and dispatch to the module draw functions. All colours come
+ * from theme.c; all positions come from the Layout built in
+ * layout_build() — one for rectangular screens (emery), one for round
+ * (gabbro).
  *
  * Animations:
  *   - Hour change   -> TUMBLE_QUICK on the hour die
@@ -18,12 +20,19 @@
  *   - Auto roll     -> a throw instead of the tumbles, every hour or every
  *                      minute, per the AUTO_ROLL setting
  *   - journey.c owns its own walk animation for step/sleep updates.
+ *
+ * None of these run for a sleeper, or (with the "low battery" setting)
+ * once the battery is low: the dice just change. See calm().
+ *
+ * Everything health-related is read on the minute tick. Health events
+ * are only subscribed to while heart rate is shown live (main.c).
  */
 
 #include "face.h"
 #include "die.h"
 #include "dice3d.h"
 #include "journey.h"
+#include "paint.h"
 #include "physics.h"
 #include "settings.h"
 #include "theme.h"
@@ -39,6 +48,7 @@ typedef struct {
 
   int16_t  heart_rate;    /* BPM, 0 when unavailable */
   uint8_t  battery_pct;
+  bool     plugged;
   bool     bluetooth;
   bool     sleeping;
 
@@ -62,7 +72,8 @@ typedef struct {
 /* --- Layout ------------------------------------------------------------- */
 
 typedef struct {
-  GRect   ribbon;          /* layer frames, window coordinates */
+  GSize   screen;
+  GRect   ribbon;          /* view frames, window coordinates */
   GRect   stage;
   GRect   info;
 
@@ -88,6 +99,7 @@ static Layout s_lay;
 static void layout_build(GRect screen) {
   Layout *L = &s_lay;
   memset(L, 0, sizeof(*L));
+  L->screen = screen.size;
 #if defined(PBL_ROUND)
   /* Round: date pill at the top, round tray in the middle, and the
    * journey curving around the tray: the camp on the left, the route
@@ -185,14 +197,10 @@ static void layout_build(GRect screen) {
   j->trail = THEME_TRAIL;
   j->glow  = THEME_GLOW;
 #endif
+  L->journey.scene = GRect(0, 0, L->info.size.w, L->info.size.h);
 }
 
-/* --- Layers and dice ---------------------------------------------------- */
-
-static Layer *s_bg_layer;
-static Layer *s_ribbon_layer;
-static Layer *s_dice_layer;
-static Layer *s_info_layer;
+/* --- Dice --------------------------------------------------------------- */
 
 static Die s_hour_die;
 static Die s_tens_die;
@@ -278,10 +286,31 @@ static void format_trail(char *buf, size_t n) {
   }
 }
 
-/* --- Update procs ------------------------------------------------------- */
+/* --- Repainting --------------------------------------------------------- */
 
-static void bg_update(Layer *layer, GContext *ctx) {
-  GRect b = layer_get_bounds(layer);
+static void mark_ribbon(void) {
+  paint_mark(s_lay.ribbon);
+}
+
+static void mark_stage(void) {
+  paint_mark(s_lay.stage);
+}
+
+/* `r` in the info scene's coordinates. */
+static void mark_info(GRect r) {
+  paint_mark(rect_offset(r, s_lay.info.origin));
+}
+
+static void mark_die(const Die *die) {
+  paint_mark(rect_clip(rect_offset(die_bounds(die), s_lay.stage.origin), s_lay.stage));
+}
+
+/* --- Views -------------------------------------------------------------- */
+
+/* The first view: it fills whatever is being repainted. */
+static void page_draw(GContext *ctx, GRect clip) {
+  (void)clip;
+  GRect b = GRect(0, 0, s_lay.screen.w, s_lay.screen.h);
   graphics_context_set_fill_color(ctx, theme_color(THEME_BG_EDGE));
   graphics_fill_rect(ctx, b, 0, GCornerNone);
   graphics_context_set_fill_color(ctx, theme_color(THEME_BG_BODY));
@@ -292,7 +321,7 @@ static void bg_update(Layer *layer, GContext *ctx) {
 #endif
 }
 
-static void dice_stage_update(Layer *layer, GContext *ctx) {
+static void stage_draw(GContext *ctx, GRect clip) {
   GRect f = s_lay.felt;
   int16_t t = s_lay.tray_frame;
 
@@ -312,19 +341,14 @@ static void dice_stage_update(Layer *layer, GContext *ctx) {
   }
 
   if (s_spot) {
-    die_draw_shadow(ctx, &s_spot_die);
-    die_draw(ctx, &s_spot_die);
+    const Die *alone[] = { &s_spot_die };
+    dice_draw(ctx, alone, 1, clip);
     return;
   }
 
-  /* All shadows first so no shadow lands on another die. Then the dice,
-   * tens before ones: the ones die can overlap the tens die. */
-  die_draw_shadow(ctx, &s_hour_die);
-  die_draw_shadow(ctx, &s_tens_die);
-  die_draw_shadow(ctx, &s_ones_die);
-  die_draw(ctx, &s_hour_die);
-  die_draw(ctx, &s_tens_die);
-  die_draw(ctx, &s_ones_die);
+  /* Tens before ones: the ones die can overlap the tens die. */
+  const Die *dice[] = { &s_hour_die, &s_tens_die, &s_ones_die };
+  dice_draw(ctx, dice, 3, clip);
 }
 
 static void format_bpm(char *buf, size_t n) {
@@ -332,10 +356,12 @@ static void format_bpm(char *buf, size_t n) {
   else snprintf(buf, n, "\xE2\x80\x94");
 }
 
-static void ribbon_update(Layer *layer, GContext *ctx) {
+static void ribbon_draw(GContext *ctx, GRect clip) {
+  (void)clip;
   graphics_context_set_antialiased(ctx, true);
-  widgets_draw_ribbon(ctx, layer_get_bounds(layer), s_state.day_of_year,
-                      s_state.weekday, s_state.date_str, s_state.bluetooth);
+  widgets_draw_ribbon(ctx, GRect(0, 0, s_lay.ribbon.size.w, s_lay.ribbon.size.h),
+                      s_state.day_of_year, s_state.weekday, s_state.date_str,
+                      s_state.bluetooth);
 }
 
 static void plate(GContext *ctx, GRect r) {
@@ -343,30 +369,33 @@ static void plate(GContext *ctx, GRect r) {
   graphics_fill_rect(ctx, r, 6, GCornersAll);
 }
 
-static void info_update(Layer *layer, GContext *ctx) {
-  (void)layer;
+static void info_draw(GContext *ctx, GRect clip) {
   graphics_context_set_antialiased(ctx, true);
 
   if (s_lay.panel.size.w > 0) plate(ctx, s_lay.panel);
 
-  char temp[12], trail[12];
-  format_temp(temp, sizeof(temp));
-  format_trail(trail, sizeof(trail));
-
   /* Firelight first, then the sky, then the ground scene. */
-  journey_draw_glow(ctx);
-  widgets_draw_weather(ctx, s_lay.weather, s_state.weather_icon, temp);
-  journey_draw(ctx, trail);
+  journey_draw_glow(ctx, clip);
+  if (rect_touches(widgets_weather_bounds(s_lay.weather), clip)) {
+    char temp[12];
+    format_temp(temp, sizeof(temp));
+    widgets_draw_weather(ctx, s_lay.weather, s_state.weather_icon, temp);
+  }
+  journey_draw(ctx, clip);
 
-  char hr[8];
-  format_bpm(hr, sizeof(hr));
-  widgets_draw_heart(ctx, s_lay.heart, hr);
+  if (rect_touches(widgets_heart_bounds(s_lay.heart), clip)) {
+    char hr[8];
+    format_bpm(hr, sizeof(hr));
+    widgets_draw_heart(ctx, s_lay.heart, hr);
+  }
 #if defined(PBL_ROUND)
-  widgets_draw_familiar(ctx, s_lay.familiar, s_state.bluetooth, true);
+  if (rect_touches(widgets_familiar_bounds(s_lay.familiar), clip)) {
+    widgets_draw_familiar(ctx, s_lay.familiar, s_state.bluetooth, true);
+  }
 #endif
 }
 
-/* --- Dice --------------------------------------------------------------- */
+/* --- Hour die ----------------------------------------------------------- */
 
 static bool s_use24;
 
@@ -393,7 +422,28 @@ static void setup_hour_die(void) {
            type == DIE_HOUR ? s_lay.hour_r : s_lay.hour24_r, hour_value(tt));
 }
 
+/* --- Calm --------------------------------------------------------------- */
+
+#define LOW_POWER_PCT 20
+
+/* The battery is nearly out and the user wants what is left of it. */
+static bool low_power(void) {
+  return !settings_get()->roll_when_low && s_state.battery_pct <= LOW_POWER_PCT &&
+         !s_state.plugged;
+}
+
+/* No rolls: the dice just change, and a flick does nothing. */
+static bool calm(void) {
+  return s_state.sleeping || low_power();
+}
+
 /* --- Settings ----------------------------------------------------------- */
+
+static void refresh_trail_label(void) {
+  char label[12];
+  format_trail(label, sizeof(label));
+  journey_set_label(label);
+}
 
 static void apply_settings(void) {
   const Settings *s = settings_get();
@@ -401,17 +451,12 @@ static void apply_settings(void) {
   widgets_apply_theme(s->familiar);
   journey_set_goal(s->step_goal);
   journey_set_adventurer(s->adventurer);
+  journey_set_animated(!low_power());
+  refresh_trail_label();
   if (hour_die_type() != s_hour_die.type && !physics_is_active()) {
     tumble_cancel(&s_hour_tumble);
     setup_hour_die();
   }
-}
-
-static void redraw_all(void) {
-  layer_mark_dirty(s_bg_layer);
-  layer_mark_dirty(s_ribbon_layer);
-  layer_mark_dirty(s_dice_layer);
-  layer_mark_dirty(s_info_layer);
 }
 
 /* --- Init / deinit ------------------------------------------------------ */
@@ -435,29 +480,22 @@ void face_init(Window *window) {
     s_state.weather_icon   = w.icon < WEATHER_COUNT ? w.icon : WEATHER_CLOUDY;
   }
 
-  s_bg_layer = layer_create(bounds);
-  layer_set_update_proc(s_bg_layer, bg_update);
-  layer_add_child(root, s_bg_layer);
-
-  s_ribbon_layer = layer_create(s_lay.ribbon);
-  layer_set_update_proc(s_ribbon_layer, ribbon_update);
-  layer_add_child(root, s_ribbon_layer);
-
-  s_dice_layer = layer_create(s_lay.stage);
-  layer_set_update_proc(s_dice_layer, dice_stage_update);
-  layer_add_child(root, s_dice_layer);
+  /* In drawing order: the info scene covers the whole screen on round. */
+  const PaintView views[] = {
+    { bounds,       page_draw },
+    { s_lay.ribbon, ribbon_draw },
+    { s_lay.stage,  stage_draw },
+    { s_lay.info,   info_draw },
+  };
+  paint_init(window, views, 4);
 
   setup_hour_die();
   die_init(&s_tens_die, DIE_TENS, s_lay.tens_c, s_lay.minute_r, 0);
   die_init(&s_ones_die, DIE_ONES, s_lay.ones_c, s_lay.minute_r, 0);
 
-  s_info_layer = layer_create(s_lay.info);
-  layer_set_update_proc(s_info_layer, info_update);
-  layer_add_child(root, s_info_layer);
-
-  tumble_init(&s_hour_tumble, &s_hour_die, s_dice_layer);
-  tumble_init(&s_tens_tumble, &s_tens_die, s_dice_layer);
-  tumble_init(&s_ones_tumble, &s_ones_die, s_dice_layer);
+  tumble_init(&s_hour_tumble, &s_hour_die, s_lay.stage);
+  tumble_init(&s_tens_tumble, &s_tens_die, s_lay.stage);
+  tumble_init(&s_ones_tumble, &s_ones_die, s_lay.stage);
 
   {
     /* On round the frame is the outer ring of `felt`. */
@@ -466,11 +504,11 @@ void face_init(Window *window) {
                           s_lay.felt.size.w - 2 * in, s_lay.felt.size.h - 2 * in),
                     s_lay.round_tray);
   }
-  physics_init(s_dice_layer, &s_hour_die, &s_tens_die, &s_ones_die,
+  physics_init(s_lay.stage, &s_hour_die, &s_tens_die, &s_ones_die,
                s_lay.felt, s_lay.round_tray);
 
   widgets_init();
-  journey_init(s_info_layer, settings_get()->step_goal);
+  journey_init(s_lay.info.origin, settings_get()->step_goal);
   journey_set_geometry(&s_lay.journey);
   apply_settings();
   APP_LOG(APP_LOG_LEVEL_INFO, "face_init done: heap %u free",
@@ -500,10 +538,7 @@ void face_deinit(void) {
   tumble_cancel(&s_ones_tumble);
   tumble_cancel(&s_tens_tumble);
   tumble_cancel(&s_hour_tumble);
-  layer_destroy(s_info_layer);
-  layer_destroy(s_dice_layer);
-  layer_destroy(s_ribbon_layer);
-  layer_destroy(s_bg_layer);
+  paint_deinit();
 }
 
 /* --- Event handlers ----------------------------------------------------- */
@@ -511,16 +546,42 @@ void face_deinit(void) {
 static void update_die(Die *die, TumbleHandle *h, TumbleKind kind,
                        int16_t value) {
   if (die->value == value) return;
-  /* No rolls for a sleeper: the dice just change. */
-  if (s_warm && !s_state.sleeping) {
+  if (s_warm && !calm()) {
     tumble_start(h, kind, value);
   } else {
     tumble_cancel(h);
     die_set_value(die, value);
-    layer_mark_dirty(s_dice_layer);
+    mark_die(die);
   }
 }
 
+/* Each die that is behind `tt` tips over to it, or just changes. */
+static void show_time(const struct tm *tt) {
+  update_die(&s_hour_die, &s_hour_tumble, TUMBLE_QUICK, hour_value(tt));
+  update_die(&s_tens_die, &s_tens_tumble, TUMBLE_SHAKE, tt->tm_min / 10);
+  update_die(&s_ones_die, &s_ones_tumble, TUMBLE_SHAKE, tt->tm_min % 10);
+}
+
+static void poll_heart_rate(void) {
+#if defined(PBL_HEALTH)
+  int16_t bpm =
+    (int16_t)health_service_peek_current_value(HealthMetricHeartRateBPM);
+  if (bpm == s_state.heart_rate) return;
+  s_state.heart_rate = bpm;
+  mark_info(widgets_heart_bounds(s_lay.heart));
+#endif
+}
+
+static void poll_sleeping(void) {
+#if defined(PBL_HEALTH)
+  HealthActivityMask mask = health_service_peek_current_activities();
+  s_state.sleeping = (mask & (HealthActivitySleep | HealthActivityRestfulSleep)) != 0;
+  journey_set_sleeping(s_state.sleeping);
+#endif
+}
+
+/* Once a minute. Steps arrive every few seconds on a walk, and each
+ * update would wake the app to move the adventurer by less than a pixel. */
 static void poll_health(void) {
 #if defined(PBL_HEALTH)
   s_state.steps = (int32_t)health_service_sum_today(HealthMetricStepCount);
@@ -529,17 +590,10 @@ static void poll_health(void) {
   journey_set_steps(s_state.steps);
   journey_set_sleep_seconds(
     (int32_t)health_service_sum_today(HealthMetricSleepSeconds));
-  /* Step updates arrive every few seconds on a walk, and any dirty layer
-   * redraws the whole face: only when the banner's text changes. (The
-   * journey marks the layer itself when the scene changes.) */
-  static char shown[12];
-  char label[12];
-  format_trail(label, sizeof(label));
-  if (strcmp(label, shown) != 0) {
-    strncpy(shown, label, sizeof(shown));
-    layer_mark_dirty(s_info_layer);
-  }
+  poll_sleeping();
+  poll_heart_rate();
 #endif
+  refresh_trail_label();
 }
 
 /* Throws all three dice; they settle on the time in `tt`. Clock rolls
@@ -553,7 +607,7 @@ static void throw_dice(const struct tm *tt) {
 
 /* Whether this tick gets a throw instead of the in-place tumbles. */
 static bool auto_throw(const struct tm *tt, TimeUnits units_changed) {
-  if (!s_warm || s_spot || s_state.sleeping || physics_is_active()) return false;
+  if (!s_warm || s_spot || calm() || physics_is_active()) return false;
   bool changed = s_hour_die.value != hour_value(tt) ||
                  s_tens_die.value != tt->tm_min / 10 ||
                  s_ones_die.value != tt->tm_min % 10;
@@ -567,7 +621,8 @@ static bool auto_throw(const struct tm *tt, TimeUnits units_changed) {
 }
 
 void face_on_tick(struct tm *tt, TimeUnits units_changed) {
-  int new_minute = tt->tm_min;
+  /* First, so someone who has just fallen asleep gets no roll. */
+  poll_health();
 
   /* While a throw is in flight physics owns the dice. It settles on the
    * time sampled at the tap; the next tick catches up if the minute
@@ -575,9 +630,7 @@ void face_on_tick(struct tm *tt, TimeUnits units_changed) {
   if (auto_throw(tt, units_changed)) {
     throw_dice(tt);
   } else if (!physics_is_active() && !s_spot) {
-    update_die(&s_hour_die, &s_hour_tumble, TUMBLE_QUICK, hour_value(tt));
-    update_die(&s_tens_die, &s_tens_tumble, TUMBLE_SHAKE, new_minute / 10);
-    update_die(&s_ones_die, &s_ones_tumble, TUMBLE_SHAKE, new_minute % 10);
+    show_time(tt);
   }
 
   if ((units_changed & DAY_UNIT) || s_state.date_str[0] == '\0') {
@@ -586,39 +639,33 @@ void face_on_tick(struct tm *tt, TimeUnits units_changed) {
     strftime(mon, sizeof(mon), "%b", tt);
     snprintf(s_state.date_str, sizeof(s_state.date_str), "%d %s", tt->tm_mday, mon);
     strftime(s_state.weekday, sizeof(s_state.weekday), "%a", tt);
-    layer_mark_dirty(s_ribbon_layer);
+    mark_ribbon();
   }
 
-  poll_health();
+  /* Partial repaints lean on the framebuffer keeping the last frame
+   * (paint.h): once an hour, start from a clean one. */
+  if (units_changed & HOUR_UNIT) paint_mark_all();
+
   s_warm = true;
 }
 
 void face_on_battery(BatteryChargeState s) {
   s_state.battery_pct = s.charge_percent;
+  s_state.plugged = s.is_plugged;
   journey_set_battery(s.charge_percent);
-  layer_mark_dirty(s_info_layer);
+  journey_set_animated(!low_power());
 }
 
 #if defined(PBL_HEALTH)
+/* Only arrives while main.c is subscribed for live heart rate. Steps
+ * wait for the minute tick either way. */
 void face_on_health(HealthEventType event) {
   switch (event) {
-    case HealthEventHeartRateUpdate: {
-      int16_t bpm =
-        (int16_t)health_service_peek_current_value(HealthMetricHeartRateBPM);
-      if (bpm != s_state.heart_rate) {
-        s_state.heart_rate = bpm;
-        layer_mark_dirty(s_info_layer);
-      }
+    case HealthEventHeartRateUpdate:
+      poll_heart_rate();
       break;
-    }
-    case HealthEventSleepUpdate: {
-      HealthActivityMask mask = health_service_peek_current_activities();
-      s_state.sleeping = (mask & (HealthActivitySleep | HealthActivityRestfulSleep)) != 0;
-      journey_set_sleeping(s_state.sleeping);
-      break;
-    }
-    case HealthEventMovementUpdate:
-      poll_health();
+    case HealthEventSleepUpdate:
+      poll_sleeping();
       break;
     default:
       break;
@@ -635,8 +682,24 @@ static void spot_done(void *context) {
   s_spot_timer = NULL;
   physics_cancel();
   s_spot = false;
+  mark_stage();
   time_t now = time(NULL);
-  throw_dice(localtime(&now));
+  struct tm *tt = localtime(&now);
+  if (calm()) show_time(tt);
+  else throw_dice(tt);
+}
+
+/* One flick of the wrist can be reported twice, a moment apart, and the
+ * second report would restart the throw the first one began. Kept well
+ * under the length of a throw, so a second flick still rolls again. */
+#define FLICK_COOLDOWN_MS 500
+static uint64_t s_flick_ms;
+
+static uint64_t now_ms(void) {
+  time_t s;
+  uint16_t ms;
+  time_ms(&s, &ms);
+  return (uint64_t)s * 1000 + ms;
 }
 
 /* A wrist flick throws the dice. With "D20 first" on, that is one big
@@ -647,9 +710,14 @@ void face_on_tap(AccelAxisType axis, int32_t direction) {
   (void)axis; (void)direction;
   if (!s_warm) return;
   if (!settings_get()->roll_on_shake) return;
+  if (calm()) return;   /* turning over in bed is not a roll */
+
+  uint64_t now_at = now_ms();
+  if (now_at - s_flick_ms < FLICK_COOLDOWN_MS) return;
 
   if (!settings_get()->flick_d20 && !s_spot) {
     if (physics_is_active()) return;  /* let an in-flight throw finish */
+    s_flick_ms = now_at;
     /* Time-sampling rule: snapshot the wall clock once; all three dice
      * settle on this exact time. */
     time_t now = time(NULL);
@@ -657,6 +725,7 @@ void face_on_tap(AccelAxisType axis, int32_t direction) {
     return;
   }
 
+  s_flick_ms = now_at;
   physics_cancel();
   if (!s_spot) {
     tumble_cancel(&s_hour_tumble);
@@ -665,6 +734,7 @@ void face_on_tap(AccelAxisType axis, int32_t direction) {
     die_init(&s_spot_die, DIE_D20, s_lay.spot_c, s_lay.spot_r,
              (int16_t)(1 + rand() % 20));
     s_spot = true;
+    mark_stage();
   }
   physics_throw_one(&s_spot_die, (int16_t)(1 + rand() % 20));
 
@@ -673,16 +743,22 @@ void face_on_tap(AccelAxisType axis, int32_t direction) {
 }
 
 void face_on_bluetooth(bool connected) {
+  if (connected == s_state.bluetooth) return;
   s_state.bluetooth = connected;
-  layer_mark_dirty(s_ribbon_layer);
-  layer_mark_dirty(s_info_layer);
+  /* The familiar: on the banner, or on round beside the dice. */
+#if defined(PBL_ROUND)
+  mark_info(widgets_familiar_bounds(s_lay.familiar));
+#else
+  mark_ribbon();
+#endif
 }
 
 void face_on_weather(int16_t temp_c, int16_t icon) {
   uint8_t new_icon = (icon >= 0 && icon < WEATHER_COUNT) ? (uint8_t)icon
                                                          : s_state.weather_icon;
-  /* The phone reports every half hour; mostly nothing has changed, and
-   * then there is nothing to write to flash or redraw. */
+  /* The phone only reports a change, but a report after a restart may
+   * be what is already stored: then there is nothing to write to flash
+   * or redraw. */
   if (s_state.have_weather && temp_c == s_state.weather_temp_c &&
       new_icon == s_state.weather_icon) return;
   s_state.have_weather = true;
@@ -690,11 +766,15 @@ void face_on_weather(int16_t temp_c, int16_t icon) {
   s_state.weather_icon = new_icon;
   StoredWeather w = { .temp_c = temp_c, .icon = s_state.weather_icon };
   persist_write_data(PERSIST_WEATHER, &w, sizeof(w));
-  layer_mark_dirty(s_info_layer);
+  mark_info(widgets_weather_bounds(s_lay.weather));
 }
 
 void face_on_settings(DictionaryIterator *iter) {
   if (!settings_apply(iter)) return;
   apply_settings();
-  redraw_all();
+  paint_mark_all();
+}
+
+void face_on_focus(bool in_focus) {
+  if (in_focus) paint_mark_all();
 }

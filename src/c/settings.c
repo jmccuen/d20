@@ -41,6 +41,8 @@ static void set_defaults(Settings *s) {
   s->always_d20 = false;
   s->flick_d20 = true;
   s->adventurer = ADVENTURER_MAGE;
+  s->roll_when_low = false;
+  s->hr_live = false;
 }
 
 static void clamp(Settings *s) {
@@ -119,6 +121,8 @@ bool settings_apply(DictionaryIterator *iter) {
   if (tuple_int(dict_find(iter, MESSAGE_KEY_ALWAYS_D20), &v))    { next.always_d20 = v != 0; seen = true; }
   if (tuple_int(dict_find(iter, MESSAGE_KEY_FLICK_D20), &v))     { next.flick_d20 = v != 0; seen = true; }
   if (tuple_int(dict_find(iter, MESSAGE_KEY_ADVENTURER), &v))    { next.adventurer = (uint8_t)v; seen = true; }
+  if (tuple_int(dict_find(iter, MESSAGE_KEY_LOW_POWER), &v))     { next.roll_when_low = v == 0; seen = true; }
+  if (tuple_int(dict_find(iter, MESSAGE_KEY_HR_LIVE), &v))       { next.hr_live = v != 0; seen = true; }
   if (!seen) return false;
 
   clamp(&next);
@@ -133,7 +137,9 @@ bool settings_apply(DictionaryIterator *iter) {
       next.roll_on_shake == s_settings.roll_on_shake &&
       next.always_d20 == s_settings.always_d20 &&
       next.flick_d20 == s_settings.flick_d20 &&
-      next.adventurer == s_settings.adventurer) {
+      next.adventurer == s_settings.adventurer &&
+      next.roll_when_low == s_settings.roll_when_low &&
+      next.hr_live == s_settings.hr_live) {
     return false;
   }
   s_settings = next;

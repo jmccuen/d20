@@ -4,6 +4,8 @@
  * Each messageKey must also be listed in package.json and is read on the
  * watch in src/c/settings.c. Select values are sent as strings and parsed
  * there, so the numbers here must match the enums in theme.h / settings.h.
+ * WEATHER_INTERVAL is the exception: the watch ignores it, and index.js
+ * reads it back from Clay's stored settings.
  */
 
 module.exports = [
@@ -121,6 +123,36 @@ module.exports = [
       {
         type: 'slider', messageKey: 'STEP_GOAL', label: 'Daily step goal',
         defaultValue: 10000, min: 1000, max: 30000, step: 500
+      }
+    ]
+  },
+
+  {
+    type: 'section',
+    items: [
+      { type: 'heading', defaultValue: 'Battery' },
+      {
+        type: 'toggle', messageKey: 'LOW_POWER', label: 'Stop rolling when the battery is low', defaultValue: true,
+        description: 'Below 20% the dice change without rolling and a flick does nothing, until the watch is on its charger.'
+      },
+      {
+        type: 'radiogroup', messageKey: 'HR_LIVE', label: 'Heart rate', defaultValue: '0',
+        description: 'During a workout the watch measures every second or so. Following that keeps the face awake.',
+        options: [
+          { label: 'Once a minute', value: '0' },
+          { label: 'As it changes', value: '1' }
+        ]
+      },
+      {
+        type: 'select', messageKey: 'WEATHER_INTERVAL', label: 'Check the weather', defaultValue: '30',
+        description: 'The phone looks it up and only tells the watch when it has changed.',
+        options: [
+          { label: 'Every 15 minutes', value: '15' },
+          { label: 'Every 30 minutes', value: '30' },
+          { label: 'Every hour', value: '60' },
+          { label: 'Every 2 hours', value: '120' },
+          { label: 'Every 4 hours', value: '240' }
+        ]
       }
     ]
   },

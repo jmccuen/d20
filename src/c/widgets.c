@@ -16,14 +16,20 @@
  */
 
 #include "widgets.h"
+#include "paint.h"
 #include "settings.h"
 #include "text.h"
 #include "theme.h"
 
 #define MAX_PALETTE 16
 
+/* Sprite sizes from tools/gen_icons.py. */
 #define SKY_W      47
 #define SKY_H      30
+#define HEART_W    34
+#define HEART_H    30
+#define FAMILIAR_W 14
+#define FAMILIAR_H 12
 
 static GBitmap *s_banner;
 static GBitmap *s_familiar;
@@ -213,6 +219,24 @@ void widgets_draw_heart(GContext *ctx, GPoint c, const char *bpm) {
    * white on the fixed red art. */
   text_draw(ctx, bpm, strlen(bpm) > 2 ? TEXT_14 : TEXT_18,
             GPoint(c.x, c.y - 3), TEXT_CENTRE, GColorWhite);
+}
+
+static GRect centred_rect(GPoint c, int16_t w, int16_t h, int16_t margin) {
+  return rect_grow(GRect(c.x - w / 2, c.y - h / 2, w, h), margin);
+}
+
+GRect widgets_familiar_bounds(GPoint c) {
+  return centred_rect(c, FAMILIAR_W, FAMILIAR_H, 1);
+}
+
+GRect widgets_heart_bounds(GPoint c) {
+  return centred_rect(c, HEART_W, HEART_H, 2);
+}
+
+/* The clear sky's temperature is written right of centre, nearly to the
+ * edge of the frame: hence the wider margin. */
+GRect widgets_weather_bounds(GPoint c) {
+  return centred_rect(c, SKY_W, SKY_H, 4);
 }
 
 void widgets_draw_weather(GContext *ctx, GPoint c, uint8_t icon, const char *temp) {
