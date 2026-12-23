@@ -33,8 +33,8 @@ static void health_handler(HealthEventType event, void *context) {
 }
 #endif
 
-/* accel_tap stands in for "wrist-raise / tap-to-roll" until a
- * continuous accel_data subscription with gesture detection lands. */
+/* A wrist flick or a tap on the watch. Subscribed only while flicks roll
+ * the dice (prv_sync_services). */
 static void tap_handler(AccelAxisType axis, int32_t direction) {
   face_on_tap(axis, direction);
 }
@@ -84,8 +84,10 @@ static void inbox_received(DictionaryIterator *iter, void *context) {
   Tuple *temp_t = dict_find(iter, MESSAGE_KEY_WEATHER_TEMP);
   if (temp_t) {
     Tuple *code_t = dict_find(iter, MESSAGE_KEY_WEATHER_CODE);
+    Tuple *ttl_t = dict_find(iter, MESSAGE_KEY_WEATHER_TTL);
     face_on_weather((int16_t)temp_t->value->int32,
-                    code_t ? (int16_t)code_t->value->int32 : -1);
+                    code_t ? (int16_t)code_t->value->int32 : -1,
+                    ttl_t ? ttl_t->value->int32 : 0);
   }
   face_on_settings(iter);
   prv_sync_services();
@@ -129,10 +131,13 @@ static void prv_init(void) {
   prv_sync_services();
 
   /* AppMessage: weather from pkjs and settings from the config page.
-   * The inbox has room for every setting in one message. */
+   * The config page sends every setting in one message, about 170 bytes
+   * for the sixteen there are now; a message that does not fit is
+   * dropped whole and the settings silently do not change, so the inbox
+   * has room for a good many more. */
   app_message_register_inbox_received(inbox_received);
   app_message_register_inbox_dropped(inbox_dropped);
-  app_message_open(256, 64);
+  app_message_open(512, 64);
 
   /* Push current state so the first paint has real data. */
   face_on_battery(battery_state_service_peek());

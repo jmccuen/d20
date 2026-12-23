@@ -1,7 +1,7 @@
 {
   "name": "initiative",
   "author": "Atemporal",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "keywords": [
     "TTRPG",
     "roleplaying",
@@ -44,7 +44,8 @@
       "SHOW_SLEEP",
       "WEATHER_INTERVAL",
       "WEATHER_TEMP",
-      "WEATHER_CODE"
+      "WEATHER_CODE",
+      "WEATHER_TTL"
     ],
     "capabilities": [
       "health",

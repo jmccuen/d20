@@ -9,16 +9,26 @@
  * via AppMessage. Fires on launch and re-fetches while the watchface is
  * active, as often as the "Weather" setting says, or not at all if that
  * is "Hide". The watch is only told when the weather has changed since
- * it was last told: a message wakes it and its radio. The JS context
- * dies when the watchface is dismissed, so on next launch we fetch and
- * send again.
+ * it was last told, or when what it was told is getting old: a message
+ * wakes it and its radio. Each report says how long it is good for
+ * (WEATHER_TTL); after that the watch takes the cloud down, so a phone
+ * that is away or cannot reach the service does not leave an old figure
+ * up. The JS context dies when the watchface is dismissed, so on next
+ * launch we fetch and send again.
+ *
+ * The location is rounded to two decimal places, about a kilometre:
+ * plenty for the weather, and not an address.
  */
 
 var Clay = require('./clay');
 var clayConfig = require('./config');
 var clay = new Clay(clayConfig);
 
-var DEFAULT_REFRESH_MIN = 30;
+/* Matches the WEATHER_INTERVAL default in config.js. */
+var DEFAULT_REFRESH_MIN = 60;
+
+/* The same report is sent again once this old, and never sooner. */
+var RESEND_MIN_MS = 60 * 60 * 1000;
 
 /* Open-Meteo reports WMO weather codes; the watch has six icons, in the
  * order of the WeatherIcon enum in src/c/widgets.h. */
@@ -48,8 +58,20 @@ function refreshMs() {
   return minutes * 60 * 1000;
 }
 
-/* What the watch was last told, as "temp/icon". */
+/* What the watch was last told, as "temp/icon", and when. */
 var lastSent = null;
+var lastSentAt = 0;
+
+/* An unchanged report is repeated after this long. */
+function resendMs() {
+  return Math.max(refreshMs(), RESEND_MIN_MS);
+}
+
+/* Minutes a report is good for: two repeats, and a lookup's worth of
+ * slack, so one missed lookup does not blank the cloud. */
+function ttlMinutes() {
+  return Math.round((2 * resendMs() + refreshMs()) / 60000);
+}
 
 function fetchWeather() {
   if (!refreshMs()) return;   /* hidden: no lookups, no location */
@@ -59,8 +81,8 @@ function fetchWeather() {
   }
   navigator.geolocation.getCurrentPosition(
     function onPos(pos) {
-      var lat = pos.coords.latitude;
-      var lon = pos.coords.longitude;
+      var lat = pos.coords.latitude.toFixed(2);
+      var lon = pos.coords.longitude.toFixed(2);
       var url = 'https://api.open-meteo.com/v1/forecast?latitude=' +
                 lat + '&longitude=' + lon +
                 '&current_weather=true&temperature_unit=celsius';
@@ -77,14 +99,16 @@ function fetchWeather() {
           var temp = Math.round(data.current_weather.temperature);
           var icon = iconForWmoCode(data.current_weather.weathercode);
           var report = temp + '/' + icon;
-          if (report === lastSent) {
+          if (report === lastSent && Date.now() - lastSentAt < resendMs()) {
             console.log('weather unchanged: ' + temp + 'C');
             return;
           }
           Pebble.sendAppMessage(
-            { 'WEATHER_TEMP': temp, 'WEATHER_CODE': icon },
+            { 'WEATHER_TEMP': temp, 'WEATHER_CODE': icon,
+              'WEATHER_TTL': ttlMinutes() },
             function onSent() {
               lastSent = report;
+              lastSentAt = Date.now();
               console.log('weather sent: ' + temp + 'C');
             },
             function onFail(e) {

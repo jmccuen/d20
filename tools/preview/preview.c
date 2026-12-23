@@ -71,7 +71,7 @@ static void scene(const Scene *c) {
   g_hr    = c->hr;
   g_sleep = c->sleep_h * 3600 + 600;
   face_on_battery((BatteryChargeState){ .charge_percent = c->batt });
-  face_on_weather(c->temp, c->icon);
+  face_on_weather(c->temp, c->icon, 0);
   face_on_health(HealthEventHeartRateUpdate);
   set_date(c->mon, c->mday);
   set_time(c->h, c->m);
@@ -136,7 +136,7 @@ static void store_day(void) {
     g_dist  = day[i].steps * 3 / 4;
     g_hr    = day[i].hr;
     face_on_battery((BatteryChargeState){ .charge_percent = day[i].batt });
-    face_on_weather(day[i].temp, day[i].icon);
+    face_on_weather(day[i].temp, day[i].icon, 0);
     face_on_health(HealthEventHeartRateUpdate);
     set_time(day[i].h, day[i].m);
     face_on_tick(&g_tm, MINUTE_UNIT | HOUR_UNIT | (i == 0 ? DAY_UNIT : 0));
@@ -170,7 +170,7 @@ int main(int argc, char **argv) {
   face_init(&s_win);
   face_on_battery((BatteryChargeState){ .charge_percent = 85 });
   face_on_bluetooth(true);
-  face_on_weather(28, 1);
+  face_on_weather(28, 1, 0);
   face_on_health(HealthEventHeartRateUpdate);
   face_on_tick(&g_tm, MINUTE_UNIT | HOUR_UNIT | DAY_UNIT);
   while (mock_anim_step(33)) {}
@@ -298,7 +298,7 @@ int main(int argc, char **argv) {
         }
         case 9: {
           int temp = RND(60) - 15;
-          face_on_weather(temp, RND(6)); break;
+          face_on_weather(temp, RND(6), 0); break;
         }
         case 10:
           g_hr = RND(5) ? 48 + RND(140) : 0; face_on_health(HealthEventHeartRateUpdate); break;

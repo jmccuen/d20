@@ -29,7 +29,9 @@ void face_on_bluetooth(bool connected);
 /* Weather pushed from PebbleKit JS: temperature in degrees Celsius
  * (converted to the user's unit at draw time) and a WeatherIcon, or -1
  * to keep the current icon. Persisted for the next launch. */
-void face_on_weather(int16_t temp_c, int16_t icon);
+/* `ttl_min`: how long the report is good for, minutes; 0 if the phone
+ * did not say. */
+void face_on_weather(int16_t temp_c, int16_t icon, int32_t ttl_min);
 
 /* An AppMessage that may carry settings from the config page. */
 void face_on_settings(DictionaryIterator *iter);

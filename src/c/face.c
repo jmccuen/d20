@@ -29,6 +29,7 @@
  */
 
 #include "face.h"
+#include <stddef.h>
 #include "die.h"
 #include "dice3d.h"
 #include "journey.h"
@@ -56,18 +57,26 @@ typedef struct {
   int32_t  distance_m;    /* walked today, metres */
 
   bool     have_weather;
+  time_t   weather_until;  /* the report is stale after this */
   int16_t  weather_temp_c;
   uint8_t  weather_icon;  /* WeatherIcon */
 } FaceState;
 
 static FaceState s_state;
 
-/* Last weather report, persisted so the cloud isn't blank at launch. */
+/* Last weather report, persisted so the cloud isn't blank at launch.
+ * `until` came later: a blob stored before it is shorter, and is read as
+ * a report that has already gone stale. */
 #define PERSIST_WEATHER 2
 typedef struct {
   int16_t temp_c;
   uint8_t icon;
+  int32_t until;    /* time_t */
 } StoredWeather;
+#define STORED_WEATHER_V1_SIZE ((int)offsetof(StoredWeather, until))
+
+/* How long a report is good for when the phone does not say. */
+#define WEATHER_TTL_DEFAULT_MIN 180
 
 /* --- Layout ------------------------------------------------------------- */
 
@@ -368,8 +377,22 @@ static void stage_draw(GContext *ctx, GRect clip) {
 
 /* The cloud and the heart are drawn only with something to say: a
  * setting turns either off, and so does having no reading. */
+/* A report is also dropped once it is stale: the phone only sends one
+ * when the weather changes or the last has nearly run out, so with the
+ * phone away the cloud would otherwise show the same figure for days. */
 static bool weather_shown(void) {
-  return !settings_get()->hide_weather && s_state.have_weather;
+  return !settings_get()->hide_weather && s_state.have_weather &&
+         time(NULL) < s_state.weather_until;
+}
+
+static bool s_weather_drawn;   /* whether the cloud was there when last marked */
+
+/* Repaints the cloud's place if it has come or gone. */
+static void sync_weather(void) {
+  bool shown = weather_shown();
+  if (shown == s_weather_drawn) return;
+  s_weather_drawn = shown;
+  paint_mark(rect_offset(widgets_weather_bounds(s_lay.weather), s_lay.info.origin));
 }
 
 static bool heart_shown(void) {
@@ -501,11 +524,14 @@ void face_init(Window *window) {
   s_state.bluetooth    = true;
   s_state.weather_icon = WEATHER_CLOUDY;
   StoredWeather w;
-  if (persist_read_data(PERSIST_WEATHER, &w, sizeof(w)) == (int)sizeof(w)) {
+  memset(&w, 0, sizeof(w));
+  if (persist_read_data(PERSIST_WEATHER, &w, sizeof(w)) >= STORED_WEATHER_V1_SIZE) {
     s_state.have_weather   = true;
+    s_state.weather_until  = (time_t)w.until;
     s_state.weather_temp_c = w.temp_c;
     s_state.weather_icon   = w.icon < WEATHER_COUNT ? w.icon : WEATHER_CLOUDY;
   }
+  s_weather_drawn = weather_shown();
 
   /* In drawing order: the info scene covers the whole screen on round. */
   const PaintView views[] = {
@@ -701,6 +727,17 @@ static bool auto_throw(const struct tm *tt, TimeUnits units_changed) {
 void face_on_tick(struct tm *tt, TimeUnits units_changed) {
   /* First, so someone who has just fallen asleep gets no roll. */
   poll_health();
+  sync_weather();
+
+  /* The hour die follows the settings, and the watch's own 12/24-hour
+   * setting, which changes without a word to the app. apply_settings()
+   * leaves the die alone while a throw is using it: caught up here. */
+  if (!physics_is_active() &&
+      (hour_die_type() != s_hour_die.type || settings_use_24h() != s_use24)) {
+    tumble_cancel(&s_hour_tumble);
+    setup_hour_die();
+    mark_stage();
+  }
 
   /* While a throw is in flight physics owns the dice. It settles on the
    * time sampled at the tap; the next tick catches up if the minute
@@ -824,25 +861,36 @@ void face_on_bluetooth(bool connected) {
 #endif
 }
 
-void face_on_weather(int16_t temp_c, int16_t icon) {
+void face_on_weather(int16_t temp_c, int16_t icon, int32_t ttl_min) {
   uint8_t new_icon = (icon >= 0 && icon < WEATHER_COUNT) ? (uint8_t)icon
                                                          : s_state.weather_icon;
-  /* The phone only reports a change, but a report after a restart may
-   * be what is already stored: then there is nothing to write to flash
-   * or redraw. */
-  if (s_state.have_weather && temp_c == s_state.weather_temp_c &&
-      new_icon == s_state.weather_icon) return;
+  if (ttl_min <= 0) ttl_min = WEATHER_TTL_DEFAULT_MIN;
+  bool same = s_state.have_weather && temp_c == s_state.weather_temp_c &&
+              new_icon == s_state.weather_icon;
   s_state.have_weather = true;
   s_state.weather_temp_c = temp_c;
   s_state.weather_icon = new_icon;
-  StoredWeather w = { .temp_c = temp_c, .icon = s_state.weather_icon };
+  s_state.weather_until = time(NULL) + ttl_min * 60;
+  /* The phone sends a report when the weather changes, and the same one
+   * again only as the last nears its end: a few writes a day at most. */
+  StoredWeather w;
+  memset(&w, 0, sizeof(w));
+  w.temp_c = temp_c;
+  w.icon = s_state.weather_icon;
+  w.until = (int32_t)s_state.weather_until;
   persist_write_data(PERSIST_WEATHER, &w, sizeof(w));
-  mark_info(widgets_weather_bounds(s_lay.weather));
+  if (same) {
+    sync_weather();   /* back from stale, perhaps: nothing else to redraw */
+  } else {
+    s_weather_drawn = weather_shown();
+    mark_info(widgets_weather_bounds(s_lay.weather));
+  }
 }
 
 void face_on_settings(DictionaryIterator *iter) {
   if (!settings_apply(iter)) return;
   apply_settings();
+  s_weather_drawn = weather_shown();
   paint_mark_all();
 }
 
