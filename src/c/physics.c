@@ -58,8 +58,8 @@
 
 /* Launch speed, Q8 px per step. The hour die is heavier: slower. With
  * wall and die losses a throw rolls for roughly 1-1.5 s. */
-#define SPEED_MIN     (6 * POS_SCALE)
-#define SPEED_MAX     (9 * POS_SCALE)
+#define SPEED_MIN     (11 * POS_SCALE / 2)
+#define SPEED_MAX     (10 * POS_SCALE)
 
 /* Twist about the view axis at launch, trig units per step; it fades
  * in proportion to speed. */
@@ -83,6 +83,19 @@
 /* Planning penalises throws where a die travels less than this, px. */
 #define MIN_TRAVEL_HOUR   110
 #define MIN_TRAVEL_MINUTE 160
+/* A die alone in the tray: far enough that it cannot just go out to one
+ * wall and come straight back. */
+#define MIN_TRAVEL_ALONE  200
+
+/* Variety. Best-of-CANDIDATES on its own keeps picking the same few
+ * shapes of throw, the ones that happen to stop nearest home. So the
+ * first die's launch direction is fixed before the search, to one of
+ * SECTORS slices of the circle and never the slice of the throw before;
+ * and for a die alone the throw used is any one of the TOP_K best that
+ * are nearly as good as the best, not always the best itself. Bending
+ * the path home (step 2 above) hides the little that costs. */
+#define SECTORS  8
+#define TOP_K    4
 
 typedef struct {
   Die     *die;
@@ -119,6 +132,8 @@ static int32_t    s_last_move;     /* set by try_seed: last step anything moved 
 static uint32_t   s_rng;
 static uint32_t   s_seed;
 static bool       s_seeded;
+static int8_t     s_sector = -1;        /* slice the first die is launched into */
+static int8_t     s_last_sector = -1;   /* and the one the last throw used */
 
 static const int16_t s_view_axis[3] = { 0, 0, 16384 };
 static const DieMat  s_identity = { { 16384, 0, 0, 0, 16384, 0, 0, 0, 16384 } };
@@ -130,8 +145,15 @@ static int32_t rng(void) {
   return (int32_t)((s_rng >> 16) & 0x7FFF);
 }
 
+/* rng() gives 15 bits. A span wider than that takes two draws: one alone
+ * would only ever reach the lower part of it, and for a launch direction
+ * (0 .. TRIG_MAX_ANGLE) that was half the circle, every die thrown down
+ * the screen. */
 static int32_t rng_in(int32_t lo, int32_t hi) {
-  return lo + rng() % (hi - lo + 1);
+  uint32_t span = (uint32_t)(hi - lo) + 1;
+  uint32_t r = (uint32_t)rng();
+  if (span > 0x8000u) r = (r << 15) | (uint32_t)rng();
+  return lo + (int32_t)(r % span);
 }
 
 static int32_t isqrt32(uint32_t n) {
@@ -171,6 +193,10 @@ static void sim_reset(uint32_t seed) {
     b->px = b->home_x * POS_SCALE;
     b->py = b->home_y * POS_SCALE;
     int32_t dir   = rng_in(0, TRIG_MAX_ANGLE - 1);
+    if (i == 0 && s_sector >= 0) {
+      int32_t slice = TRIG_MAX_ANGLE / SECTORS;
+      dir = s_sector * slice + dir % slice;
+    }
     int32_t speed = rng_in(SPEED_MIN, SPEED_MAX);
     /* The big hour die is thrown a little more gently; a die alone in
      * the tray has the room for a full throw. */
@@ -331,8 +357,8 @@ static int32_t try_seed(uint32_t seed) {
     Body *b = &s_bodies[i];
     b->end_x = b->px;
     b->end_y = b->py;
-    int32_t min_travel = (s_count == 1 || b->die->type == DIE_TENS ||
-                          b->die->type == DIE_ONES)
+    int32_t min_travel = s_count == 1 ? MIN_TRAVEL_ALONE
+                       : (b->die->type == DIE_TENS || b->die->type == DIE_ONES)
                        ? MIN_TRAVEL_MINUTE : MIN_TRAVEL_HOUR;
     int32_t short_by = min_travel - b->travel / POS_SCALE;
     if (short_by > 0) score += 4096 + short_by * 64;
@@ -410,18 +436,41 @@ static void pose_now(Body *b, DieMat *out) {
 }
 
 static void plan(void) {
-  /* 1. Choose a throw. */
-  int32_t best = INT32_MAX;
-  uint32_t best_seed = 0;
+  /* 1. Choose a throw: a new direction, then the best few in it. */
+  s_sector = (int8_t)(rand() % SECTORS);
+  if (s_sector == s_last_sector) {
+    s_sector = (int8_t)((s_sector + 1 + rand() % (SECTORS - 1)) % SECTORS);
+  }
+  s_last_sector = s_sector;
+
+  uint32_t top_seed[TOP_K];
+  int32_t  top_score[TOP_K];
+  int n_top = 0;
   for (int c = 0; c < CANDIDATES; c++) {
     uint32_t seed = (uint32_t)rand() * 2654435761u + (uint32_t)c;
     int32_t score = try_seed(seed);
-    if (score < best) {
-      best = score;
-      best_seed = seed;
+    /* Insert into the sorted short list, dropping the worst. */
+    int at = n_top;
+    while (at > 0 && score < top_score[at - 1]) at--;
+    if (at >= TOP_K) continue;
+    if (n_top < TOP_K) n_top++;
+    for (int k = n_top - 1; k > at; k--) {
+      top_seed[k] = top_seed[k - 1];
+      top_score[k] = top_score[k - 1];
     }
+    top_seed[at] = seed;
+    top_score[at] = score;
   }
-  s_seed = best_seed;
+  /* Nearly as good as the best: within half as much again (and a little,
+   * for when the best is nearly perfect). A throw penalised for a die
+   * that barely moved is never within that of one that was not. Only for
+   * a die alone, which stops within a few px of home whichever is used;
+   * three dice have two more directions to differ in already, and their
+   * second-best throws leave too much path to bend. */
+  int n_ok = 1;
+  while (s_count == 1 && n_ok < n_top &&
+         top_score[n_ok] <= top_score[0] + top_score[0] / 2 + 24) n_ok++;
+  s_seed = top_seed[rand() % n_ok];
   try_seed(s_seed);   /* leaves end_x / end_y / travel for this seed */
   s_steps_total = s_last_move + TAIL_STEPS;
   if (s_steps_total > STEPS) s_steps_total = STEPS;
