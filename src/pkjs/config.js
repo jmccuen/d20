@@ -93,7 +93,7 @@ module.exports = [
       },
       {
         type: 'toggle', messageKey: 'LOW_POWER', label: 'Stop rolling when the battery is low', defaultValue: true,
-        description: 'Override the toggles above and prevent dice roles when <20% battery'
+        description: 'Overrides the toggles above: no dice rolls at 20% battery or below.'
       }
     ]
   },
