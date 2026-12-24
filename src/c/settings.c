@@ -37,7 +37,10 @@ static void set_defaults(Settings *s) {
   s->familiar   = FAMILIAR_RAVEN;
   s->hour_mode  = HOUR_MODE_WATCH;
   s->step_goal  = 10000;
-  s->auto_roll  = AUTO_ROLL_NEVER;
+  /* As the settings page starts out (config.js): the page sends every
+   * value on Save, so a different default here would change on the first
+   * Save, whatever was being changed. */
+  s->auto_roll  = AUTO_ROLL_HOUR;
   s->roll_on_shake = true;
   s->always_d20 = false;
   s->flick_d20 = true;

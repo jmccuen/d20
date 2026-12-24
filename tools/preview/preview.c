@@ -296,6 +296,10 @@ int main(int argc, char **argv) {
   s_win.root = layer_create(GRect(0, 0, PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT));
   set_time(10, 25);
   face_init(&s_win);
+  /* The scenarios are written for no automatic throws: a tick tips the
+   * dice over, and the ones that want a throw ask for it. */
+  { uint32_t k[] = { MESSAGE_KEY_AUTO_ROLL }; const char *never[] = { "0" };
+    face_on_settings(mock_dict(1, k, never)); }
   face_on_battery((BatteryChargeState){ .charge_percent = 85 });
   face_on_bluetooth(true);
   face_on_weather(28, 1, 0);
