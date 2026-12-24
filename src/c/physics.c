@@ -3,18 +3,21 @@
  *
  * The throw is planned before a single frame is shown, then replayed.
  *
- *   1. Choose. Simulate CANDIDATES random throws, positions only: dice
- *      launched from home, sliding with damping and rolling friction,
- *      bouncing off the tray walls and each other, until they stop. Keep
- *      the throw whose dice all travel a good distance yet stop closest
- *      to home. Integer maths and a private RNG make every run of a seed
- *      reproduce exactly.
+ *   1. Choose. Simulate random throws, positions only: dice launched
+ *      from home, sliding with damping and rolling friction, bouncing off
+ *      the tray walls and each other, until they stop. Use the first
+ *      whose dice all travel a good distance and stop near enough to
+ *      where they are to land (BEND_MAX_PCT); failing that in CANDIDATES
+ *      tries, the nearest of them. The time dice land at home. A die
+ *      alone lands wherever its throw ends, so almost any throw will do.
+ *      Integer maths and a private RNG make every run of a seed reproduce
+ *      exactly.
  *
- *   2. Bend the path home. Each die's leftover error (home - stop) is
- *      blended in along its path in proportion to the distance travelled
- *      so far: it is invisible while the die moves, zero at launch and
- *      complete when the die stops — exactly at home. No end-of-throw
- *      pull back.
+ *   2. Bend the path to the landing. Each die's leftover error (landing
+ *      - stop) is blended in along its path in proportion to the distance
+ *      travelled so far: it is invisible while the die moves, zero at
+ *      launch and complete when the die stops — exactly on its landing.
+ *      No end-of-throw pull back.
  *
  *   3. Roll. Orientation comes from the displayed motion: every step the
  *      die turns about the axis perpendicular to its travel by
@@ -87,15 +90,17 @@
  * wall and come straight back. */
 #define MIN_TRAVEL_ALONE  200
 
-/* Variety. Best-of-CANDIDATES on its own keeps picking the same few
- * shapes of throw, the ones that happen to stop nearest home. So the
- * first die's launch direction is fixed before the search, to one of
- * SECTORS slices of the circle and never the slice of the throw before;
- * and for a die alone the throw used is any one of the TOP_K best that
- * are nearly as good as the best, not always the best itself. Bending
- * the path home (step 2 above) hides the little that costs. */
+/* Variety. The throws that stop nearest home are a few shapes over and
+ * over, mostly straight out and back. So a throw is good enough, and
+ * used, once no die's path has to be bent by more than this share of its
+ * length; and the first die's launch direction is fixed before the
+ * search, to one of SECTORS slices of the circle and never the slice of
+ * the throw before. */
+#define BEND_MAX_PCT  30
 #define SECTORS  8
-#define TOP_K    4
+/* How far from the middle of the tray a die may be thrown in at, percent
+ * of the room it has. */
+#define AIM_PCT  60
 
 typedef struct {
   Die     *die;
@@ -110,6 +115,8 @@ typedef struct {
   /* Plan results. */
   int32_t  end_x, end_y;       /* where the raw sim stops, Q8 */
   int32_t  travel;             /* total raw path length, Q8 */
+  int16_t  land_x, land_y;     /* where the die comes to rest: home, or for a
+                                * die alone wherever its throw ends */
 
   /* Playback. */
   int32_t  walked;             /* raw path length so far, Q8 */
@@ -125,6 +132,7 @@ static Die       *s_time_dice[MAX_BODIES];
 static int        s_count = MAX_BODIES;   /* bodies in this throw: 3, or 1 */
 static GRect      s_stage;
 static GRect      s_tray;
+static int16_t    s_rim;           /* the tray's edge inside s_tray: crossed in flight, not rested on */
 static bool       s_round;
 static Animation *s_anim;
 static int32_t    s_steps_done;
@@ -132,6 +140,7 @@ static int32_t    s_steps_total;   /* this throw's length, <= STEPS */
 static int32_t    s_last_move;     /* set by try_seed: last step anything moved */
 static uint32_t   s_rng;
 static uint32_t   s_seed;
+static bool       s_good;          /* set by try_seed: the throw is one to use */
 static bool       s_seeded;
 static int8_t     s_sector = -1;        /* slice the first die is launched into */
 static int8_t     s_last_sector = -1;   /* and the one the last throw used */
@@ -188,26 +197,53 @@ static int32_t smooth(int32_t u) {
 /* --- Simulation --------------------------------------------------------- */
 
 /* Where a die thrown in towards `dir` comes from: the point of the wall
- * straight behind home, so its first leg crosses the tray through home. */
-static void edge_start(const Body *b, int32_t dir, int32_t *x, int32_t *y) {
+ * straight behind (ax, ay), Q8, which it is thrown at. */
+static void edge_start(const Body *b, int32_t dir, int32_t ax, int32_t ay,
+                       int32_t *x, int32_t *y) {
   int32_t ux = cos_lookup(dir), uy = sin_lookup(dir);
   int32_t r = b->fly_r;
   if (s_round) {
     int32_t lim = (s_tray.size.w / 2 - r) * POS_SCALE;
-    *x = (s_tray.origin.x + s_tray.size.w / 2) * POS_SCALE - (int32_t)((int64_t)ux * lim / TRIG_MAX_RATIO);
-    *y = (s_tray.origin.y + s_tray.size.h / 2) * POS_SCALE - (int32_t)((int64_t)uy * lim / TRIG_MAX_RATIO);
+    int32_t qx = ax - (s_tray.origin.x + s_tray.size.w / 2) * POS_SCALE;
+    int32_t qy = ay - (s_tray.origin.y + s_tray.size.h / 2) * POS_SCALE;
+    int32_t qu = (int32_t)(((int64_t)qx * ux + (int64_t)qy * uy) / TRIG_MAX_RATIO);
+    int64_t disc = (int64_t)qu * qu + (int64_t)lim * lim
+                 - (int64_t)qx * qx - (int64_t)qy * qy;
+    int32_t t = qu + (disc > 0 ? isqrt32((uint32_t)disc) : 0);
+    *x = ax - (int32_t)((int64_t)t * ux / TRIG_MAX_RATIO);
+    *y = ay - (int32_t)((int64_t)t * uy / TRIG_MAX_RATIO);
     return;
   }
   /* How far back along the launch direction each pair of walls is. */
-  int32_t hx = b->home_x * POS_SCALE, hy = b->home_y * POS_SCALE;
   int64_t tx = INT32_MAX, ty = INT32_MAX;
-  if (ux > 0) tx = (int64_t)(hx - (s_tray.origin.x + r) * POS_SCALE) * TRIG_MAX_RATIO / ux;
-  if (ux < 0) tx = (int64_t)((s_tray.origin.x + s_tray.size.w - r) * POS_SCALE - hx) * TRIG_MAX_RATIO / -ux;
-  if (uy > 0) ty = (int64_t)(hy - (s_tray.origin.y + r) * POS_SCALE) * TRIG_MAX_RATIO / uy;
-  if (uy < 0) ty = (int64_t)((s_tray.origin.y + s_tray.size.h - r) * POS_SCALE - hy) * TRIG_MAX_RATIO / -uy;
+  if (ux > 0) tx = (int64_t)(ax - (s_tray.origin.x + r) * POS_SCALE) * TRIG_MAX_RATIO / ux;
+  if (ux < 0) tx = (int64_t)((s_tray.origin.x + s_tray.size.w - r) * POS_SCALE - ax) * TRIG_MAX_RATIO / -ux;
+  if (uy > 0) ty = (int64_t)(ay - (s_tray.origin.y + r) * POS_SCALE) * TRIG_MAX_RATIO / uy;
+  if (uy < 0) ty = (int64_t)((s_tray.origin.y + s_tray.size.h - r) * POS_SCALE - ay) * TRIG_MAX_RATIO / -uy;
   int64_t t = tx < ty ? tx : ty;
-  *x = hx - (int32_t)(t * ux / TRIG_MAX_RATIO);
-  *y = hy - (int32_t)(t * uy / TRIG_MAX_RATIO);
+  *x = ax - (int32_t)(t * ux / TRIG_MAX_RATIO);
+  *y = ay - (int32_t)(t * uy / TRIG_MAX_RATIO);
+}
+
+/* What a die is thrown in at, Q8: anywhere in the middle part of the
+ * tray. Thrown through the centre of a round tray it meets the far wall
+ * square on and only ever runs back and forth along the one line. */
+static void aim_point(const Body *b, int32_t *ax, int32_t *ay) {
+  int32_t cx = (s_tray.origin.x + s_tray.size.w / 2) * POS_SCALE;
+  int32_t cy = (s_tray.origin.y + s_tray.size.h / 2) * POS_SCALE;
+  int32_t rx = (s_tray.size.w / 2 - b->fly_r) * POS_SCALE * AIM_PCT / 100;
+  int32_t ry = (s_tray.size.h / 2 - b->fly_r) * POS_SCALE * AIM_PCT / 100;
+  if (rx < 0) rx = 0;
+  if (ry < 0) ry = 0;
+  if (s_round) {
+    int32_t a = rng_in(0, TRIG_MAX_ANGLE - 1);
+    int32_t d = rng_in(0, rx);
+    *ax = cx + (int32_t)((int64_t)cos_lookup(a) * d / TRIG_MAX_RATIO);
+    *ay = cy + (int32_t)((int64_t)sin_lookup(a) * d / TRIG_MAX_RATIO);
+    return;
+  }
+  *ax = cx + rng_in(-rx, rx);
+  *ay = cy + rng_in(-ry, ry);
 }
 
 static void sim_reset(uint32_t seed) {
@@ -221,7 +257,11 @@ static void sim_reset(uint32_t seed) {
       int32_t slice = TRIG_MAX_ANGLE / SECTORS;
       dir = s_sector * slice + dir % slice;
     }
-    if (b->from_edge) edge_start(b, dir, &b->px, &b->py);
+    if (b->from_edge) {
+      int32_t ax, ay;
+      aim_point(b, &ax, &ay);
+      edge_start(b, dir, ax, ay, &b->px, &b->py);
+    }
     int32_t speed = rng_in(SPEED_MIN, SPEED_MAX);
     /* The big hour die is thrown a little more gently; a die alone in
      * the tray has the room for a full throw. */
@@ -348,6 +388,35 @@ static void sim_step(void) {
 
 /* --- Planning ----------------------------------------------------------- */
 
+/* A die alone lands where its throw ends: the nearest place to that
+ * where it fits in the tray at its full size, clear of the rim. */
+static void land_alone(Body *b) {
+  int32_t x = b->end_x / POS_SCALE, y = b->end_y / POS_SCALE, r = b->home_r + s_rim;
+  int32_t cx = s_tray.origin.x + s_tray.size.w / 2, cy = s_tray.origin.y + s_tray.size.h / 2;
+  if (s_round) {
+    int32_t lim = s_tray.size.w / 2 - r;
+    if (lim < 0) lim = 0;
+    int32_t dx = x - cx, dy = y - cy;
+    if (dx * dx + dy * dy > lim * lim) {
+      /* Rounded up, so that the die is never left a pixel over. */
+      int32_t d = isqrt32((uint32_t)(dx * dx + dy * dy)) + 1;
+      x = cx + dx * lim / d;
+      y = cy + dy * lim / d;
+    }
+  } else {
+    /* Too big for the tray one way: the middle of it, that way. */
+    int32_t rx = s_tray.size.w / 2 - r, ry = s_tray.size.h / 2 - r;
+    if (rx < 0) rx = 0;
+    if (ry < 0) ry = 0;
+    if (x < cx - rx) x = cx - rx;
+    if (x > cx + rx) x = cx + rx;
+    if (y < cy - ry) y = cy - ry;
+    if (y > cy + ry) y = cy + ry;
+  }
+  b->land_x = (int16_t)x;
+  b->land_y = (int16_t)y;
+}
+
 /* Positions-only run of `seed`; fills end_x/end_y/travel for every die.
  * Returns a score, lower is better; throws where a die barely moves are
  * heavily penalised (but still scored, so there is always a best). */
@@ -378,20 +447,26 @@ static int32_t try_seed(uint32_t seed) {
     if (!live) break;
   }
   int32_t score = 0;
+  s_good = true;
   for (int i = 0; i < s_count; i++) {
     Body *b = &s_bodies[i];
     b->end_x = b->px;
     b->end_y = b->py;
+    if (s_count == 1) land_alone(b);
     int32_t min_travel = s_count == 1 ? MIN_TRAVEL_ALONE
                        : (b->die->type == DIE_TENS || b->die->type == DIE_ONES)
                        ? MIN_TRAVEL_MINUTE : MIN_TRAVEL_HOUR;
     int32_t short_by = min_travel - b->travel / POS_SCALE;
-    if (short_by > 0) score += 4096 + short_by * 64;
-    /* Distance from home, weighted by how short the path is: the same
-     * error is easier to hide along a long path. */
-    int32_t err = len_q8(b->home_x * POS_SCALE - b->end_x,
-                         b->home_y * POS_SCALE - b->end_y);
+    if (short_by > 0) {
+      score += 4096 + short_by * 64;
+      s_good = false;
+    }
+    /* Distance from the landing, weighted by how short the path is: the
+     * same error is easier to hide along a long path. */
+    int32_t err = len_q8(b->land_x * POS_SCALE - b->end_x,
+                         b->land_y * POS_SCALE - b->end_y);
     score += (int32_t)((int64_t)err * 1024 / (b->travel / POS_SCALE + 1));
+    if ((int64_t)err * 100 > (int64_t)b->travel * BEND_MAX_PCT) s_good = false;
   }
   return score;
 }
@@ -410,8 +485,8 @@ static void play_step(void) {
     int32_t frac = (b->travel > 0)
                  ? (int32_t)((int64_t)b->walked * 1024 / b->travel) : 1024;
     if (frac > 1024) frac = 1024;
-    int32_t nx = b->px + (int32_t)((int64_t)(b->home_x * POS_SCALE - b->end_x) * frac / 1024);
-    int32_t ny = b->py + (int32_t)((int64_t)(b->home_y * POS_SCALE - b->end_y) * frac / 1024);
+    int32_t nx = b->px + (int32_t)((int64_t)(b->land_x * POS_SCALE - b->end_x) * frac / 1024);
+    int32_t ny = b->py + (int32_t)((int64_t)(b->land_y * POS_SCALE - b->end_y) * frac / 1024);
     clamp_to_tray(b, &nx, &ny);
     int32_t dx = nx - b->shown_x, dy = ny - b->shown_y;
     b->shown_x = nx;
@@ -461,42 +536,30 @@ static void pose_now(Body *b, DieMat *out) {
 }
 
 static void plan(void) {
-  /* 1. Choose a throw: a new direction, then the best few in it. */
+  /* 1. Choose a throw: a new direction, then the first good one in it. */
   s_sector = (int8_t)(rand() % SECTORS);
   if (s_sector == s_last_sector) {
     s_sector = (int8_t)((s_sector + 1 + rand() % (SECTORS - 1)) % SECTORS);
   }
   s_last_sector = s_sector;
 
-  uint32_t top_seed[TOP_K];
-  int32_t  top_score[TOP_K];
-  int n_top = 0;
-  for (int c = 0; c < CANDIDATES; c++) {
+  /* The seeds are random, so the first good throw is a random one of
+   * the good throws; and the search, which runs before the first frame
+   * of a flick, usually ends within a few. */
+  int32_t best = INT32_MAX;
+  uint32_t best_seed = 0;
+  bool found = false;
+  for (int c = 0; c < CANDIDATES && !found; c++) {
     uint32_t seed = (uint32_t)rand() * 2654435761u + (uint32_t)c;
     int32_t score = try_seed(seed);
-    /* Insert into the sorted short list, dropping the worst. */
-    int at = n_top;
-    while (at > 0 && score < top_score[at - 1]) at--;
-    if (at >= TOP_K) continue;
-    if (n_top < TOP_K) n_top++;
-    for (int k = n_top - 1; k > at; k--) {
-      top_seed[k] = top_seed[k - 1];
-      top_score[k] = top_score[k - 1];
+    found = s_good;
+    if (found || score < best) {
+      best = score;
+      best_seed = seed;
     }
-    top_seed[at] = seed;
-    top_score[at] = score;
   }
-  /* Nearly as good as the best: within half as much again (and a little,
-   * for when the best is nearly perfect). A throw penalised for a die
-   * that barely moved is never within that of one that was not. Only for
-   * a die alone, which stops within a few px of home whichever is used;
-   * three dice have two more directions to differ in already, and their
-   * second-best throws leave too much path to bend. */
-  int n_ok = 1;
-  while (s_count == 1 && n_ok < n_top &&
-         top_score[n_ok] <= top_score[0] + top_score[0] / 2 + 24) n_ok++;
-  s_seed = top_seed[rand() % n_ok];
-  try_seed(s_seed);   /* leaves end_x / end_y / travel for this seed */
+  s_seed = best_seed;
+  if (!found) try_seed(s_seed);   /* leaves end / travel / landing for this seed */
   s_steps_total = s_last_move + TAIL_STEPS;
   if (s_steps_total > STEPS) s_steps_total = STEPS;
 
@@ -558,7 +621,7 @@ static void anim_teardown(Animation *anim) {
   (void)anim;
   for (int i = 0; i < s_count; i++) {
     Body *b = &s_bodies[i];
-    b->die->center = GPoint(b->home_x, b->home_y);
+    b->die->center = GPoint(b->land_x, b->land_y);
     b->die->radius = b->home_r;
     die_set_value(b->die, b->die->value);
   }
@@ -575,9 +638,10 @@ static const AnimationImplementation s_impl = {
 /* --- Public API --------------------------------------------------------- */
 
 void physics_init(GRect stage, Die *hour, Die *tens, Die *ones,
-                  GRect tray_bounds, bool round_tray) {
+                  GRect tray_bounds, int16_t rim, bool round_tray) {
   s_stage       = stage;
   s_tray        = tray_bounds;
+  s_rim         = rim;
   s_round       = round_tray;
   s_time_dice[0] = hour;
   s_time_dice[1] = tens;
@@ -615,6 +679,8 @@ static void start_throw(Die **dice, const int16_t *values, int count, bool from_
     b->home_x = b->die->center.x;
     b->home_y = b->die->center.y;
     b->home_r = b->die->radius;
+    b->land_x = b->home_x;
+    b->land_y = b->home_y;
     b->fly_r  = (int16_t)(b->home_r * FLIGHT_SCALE_PCT / 100);
     b->from_edge = from_edge;
     b->start = b->die->orient;
@@ -631,7 +697,7 @@ static void start_throw(Die **dice, const int16_t *values, int count, bool from_
   if (!anim) {
     APP_LOG(APP_LOG_LEVEL_ERROR, "physics: animation_create failed");
     for (int i = 0; i < s_count; i++) {
-      s_bodies[i].die->center = GPoint(s_bodies[i].home_x, s_bodies[i].home_y);
+      s_bodies[i].die->center = GPoint(s_bodies[i].land_x, s_bodies[i].land_y);
       die_set_value(s_bodies[i].die, values[i]);
     }
     paint_mark(s_stage);

@@ -609,7 +609,7 @@ void face_init(Window *window) {
                     s_lay.round_tray);
   }
   physics_init(s_lay.stage, &s_hour_die, &s_tens_die, &s_ones_die,
-               s_lay.felt, s_lay.round_tray);
+               s_lay.felt, s_lay.round_tray ? s_lay.tray_frame : 0, s_lay.round_tray);
 
   widgets_init();
   journey_init(settings_get()->step_goal);
@@ -970,7 +970,7 @@ static void relayout(void) {
   tumble_init(&s_tens_tumble, &s_tens_die, s_lay.stage);
   tumble_init(&s_ones_tumble, &s_ones_die, s_lay.stage);
   physics_init(s_lay.stage, &s_hour_die, &s_tens_die, &s_ones_die,
-               s_lay.felt, s_lay.round_tray);
+               s_lay.felt, s_lay.round_tray ? s_lay.tray_frame : 0, s_lay.round_tray);
   journey_set_geometry(&s_lay.journey, s_lay.info.origin);
   paint_mark_all();
 }
