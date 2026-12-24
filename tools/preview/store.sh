@@ -17,7 +17,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 out="${1:-$here/../../output/store}"
 for platform in emery gabbro basalt chalk; do
-  RENDER=0 "$here/run.sh" store "$platform"
+  RENDER=0 bash "$here/run.sh" store "$platform"
 done
 python "$here/store.py" "$out"
 python "$here/banner.py" "$out"

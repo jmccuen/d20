@@ -172,6 +172,116 @@ static void store_still(const char *asset, const char *theme, const char *dice,
   shot();
 }
 
+/* --- Store page --------------------------------------------------------- */
+
+/* The four GIFs of a watch's store page. Each is a morning, a flick for
+ * the D20, the throw back to the time, and then the day going by: the
+ * hours, the steps, the weather and the battery. The first is the face
+ * as it is installed; the others are a theme each, with the other ways
+ * of showing the hour. tools/preview/store.py makes the GIFs. */
+
+typedef struct { int h, m, steps, batt, temp, icon, hr; } Moment;
+
+static void moment(const Moment *c, TimeUnits units) {
+  g_steps = c->steps;
+  g_dist  = c->steps * 3 / 4;
+  g_hr    = c->hr;
+  face_on_battery((BatteryChargeState){ .charge_percent = c->batt });
+  face_on_weather(c->temp, c->icon, 0);
+  face_on_health(HealthEventHeartRateUpdate);
+  set_time(c->h, c->m);
+  face_on_tick(&g_tm, units);
+}
+
+/* A seed with which the next flick rolls `value`: a flick draws the
+ * face the D20 comes in on, then the one it lands on. */
+static unsigned seed_for_roll(int value) {
+  for (unsigned s = 1; ; s++) {
+    srand(s);
+    rand();
+    if (1 + rand() % 20 == value) return s;
+  }
+}
+
+typedef struct {
+  const char *asset;
+  /* THEME, DICE_STYLE, FAMILIAR, ADVENTURER, TEMP_UNIT, DISTANCE_UNIT,
+   * HOUR_MODE, ALWAYS_D20, LOW_POWER */
+  const char *set[9];
+  int mon, mday;       /* the date, 2026 */
+  int roll;            /* what the D20 lands on */
+  Moment day[5];
+} StoreGif;
+
+static void store_gif(const StoreGif *g) {
+  uint32_t k[] = { MESSAGE_KEY_THEME, MESSAGE_KEY_DICE_STYLE, MESSAGE_KEY_FAMILIAR,
+                   MESSAGE_KEY_ADVENTURER, MESSAGE_KEY_TEMP_UNIT, MESSAGE_KEY_DISTANCE_UNIT,
+                   MESSAGE_KEY_HOUR_MODE, MESSAGE_KEY_ALWAYS_D20, MESSAGE_KEY_LOW_POWER,
+                   MESSAGE_KEY_AUTO_ROLL, MESSAGE_KEY_ROLL_ON_SHAKE, MESSAGE_KEY_FLICK_D20,
+                   MESSAGE_KEY_HEART_RATE, MESSAGE_KEY_WEATHER_INTERVAL, MESSAGE_KEY_SHOW_SLEEP };
+  /* The rest as the settings page has them to begin with. */
+  const char *v[15] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, "1", "1", "1", "0", "60", "1" };
+  for (int i = 0; i < 9; i++) v[i] = g->set[i];
+  face_on_settings(mock_dict(15, k, v));
+
+  set_date(g->mon, g->mday);
+  g_sleep = 7 * 3600 + 600;
+  moment(&g->day[0], MINUTE_UNIT | HOUR_UNIT | DAY_UNIT);
+  settle();
+
+  begin(g->asset);
+  hold(600);
+  srand(seed_for_roll(g->roll));
+  tap();
+  play();
+  hold(1300);
+  mock_fire_timers();   /* the D20 has been on show long enough */
+  play();
+  hold(500);
+  for (unsigned i = 1; i < sizeof(g->day) / sizeof(g->day[0]); i++) {
+    moment(&g->day[i], MINUTE_UNIT | HOUR_UNIT);
+    play();
+    hold(700);
+  }
+  hold(500);
+}
+
+static void store_gifs(void) {
+  static const StoreGif gifs[] = {
+    /* As installed: Parchment, the hour on a D12. With the dice at rest
+     * on a low battery, the day ends above 20%. */
+    { "1_parchment", { "0", "0", "0", "0", "0", "0", "0", "0", "1" }, 4, 27, 20,
+      /*   h   m  steps batt temp icon  hr */
+      { {  7, 12,   350,  96, 12, 0,  64 },
+        {  9, 38,  2600,  74, 17, 1,  92 },
+        { 12,  5,  5100,  52, 22, 1,  78 },
+        { 14, 47,  7600,  33, 24, 2, 118 },
+        { 17, 20, 10200,  22, 19, 3,  96 } } },
+    /* Midnight, 24-hour time on a D20, miles and Fahrenheit. */
+    { "2_midnight_24h", { "1", "0", "1", "1", "1", "2", "2", "0", "0" }, 9, 31, 14,
+      { { 13,  5,  3900,  88, 14, 1,  71 },
+        { 15, 40,  5800,  63, 13, 2,  88 },
+        { 18, 22,  7400,  44, 10, 5, 104 },
+        { 20, 51,  9100,  26,  8, 3,  76 },
+        { 23, 14, 10600,   9,  6, 2,  62 } } },
+    /* Blood Moon, 12-hour time on a D20, kilometres. */
+    { "3_bloodmoon_d20", { "2", "0", "2", "3", "0", "1", "1", "1", "0" }, 1, 13, 1,
+      { {  6, 21,   650, 100,  3, 5,  58 },
+        {  8, 15,  2900,  81,  5, 3,  83 },
+        { 10, 48,  5200,  60,  9, 2,  97 },
+        { 13, 30,  8100,  42, 12, 1, 121 },
+        { 16,  2, 11300,  15, 11, 0,  74 } } },
+    /* Frostfell, the D12 again, a winter's day. */
+    { "4_frostfell", { "3", "0", "3", "4", "0", "0", "1", "0", "0" }, 11, 21, 17,
+      { {  8,  3,   900,  92, -6, 4,  61 },
+        { 10, 30,  3300,  70, -3, 4,  85 },
+        { 12, 45,  5600,  48,  0, 2,  79 },
+        { 15, 10,  8200,  30,  1, 1, 102 },
+        { 17, 55, 10400,   6, -2, 0,  68 } } },
+  };
+  for (unsigned i = 0; i < sizeof(gifs) / sizeof(gifs[0]); i++) store_gif(&gifs[i]);
+}
+
 int main(int argc, char **argv) {
   g_out = fopen(argv[1], "w");
   const char *mode = argc > 2 ? argv[2] : "static";
@@ -214,7 +324,10 @@ int main(int argc, char **argv) {
     do { sprintf(n, "t%03d", i++); frame(n); } while (mock_anim_step(33));
     sprintf(n, "t%03d", i++); frame(n);
   } else if (!strcmp(mode, "store")) {
-    /* The store shows the dice rolling at every battery level. */
+    store_gifs();
+  } else if (!strcmp(mode, "gallery")) {
+    /* A still of every theme and adventurer, and each kind of roll on its
+     * own. The dice roll at every battery level. */
     { uint32_t k[] = { MESSAGE_KEY_LOW_POWER }; const char *off[] = { "0" };
       face_on_settings(mock_dict(1, k, off)); }
     /*                     mon day  h   m  steps batt temp icon  hr sleep */

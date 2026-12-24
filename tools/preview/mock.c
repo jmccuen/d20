@@ -231,7 +231,7 @@ HealthValue health_service_peek_current_value(HealthMetric m) { return g_hr; }
 int g_activities = 0;
 HealthActivityMask health_service_peek_current_activities(void) { return g_activities; }
 
-struct DictionaryIterator { Tuple *t[8]; int n; };
+struct DictionaryIterator { Tuple *t[24]; int n; };
 Tuple *dict_find(const DictionaryIterator *it, uint32_t key) {
   for (int i = 0; i < it->n; i++) if (it->t[i]->key == key) return it->t[i];
   return NULL;

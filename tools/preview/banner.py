@@ -1,11 +1,11 @@
 """
-banner.py — store banner (720x320) and listing icons from preview renders.
+banner.py — a store banner (720x320) for each watch, and the listing icons.
 
   python tools/preview/banner.py output/store
 
-Needs output/store from store.py (screens) and a `run.sh static` build
-(for the D20 icon). Screens are pasted at 1x, nearest neighbour, so the
-pixels match the watch.
+Needs the GIFs store.py puts in output/store (the banner's screens are
+their first frames) and, for the icons, a `run.sh static` build. Screens
+are pasted at 1x, so the pixels match the watch.
 """
 
 import os
@@ -54,15 +54,16 @@ def shadow(canvas, box, radius, round_=False):
 
 
 def watch_rect(canvas, screen, x, y):
-    b = 12
-    shadow(canvas, (x - b, y - b, x + screen.width + b, y + screen.height + b), 26)
+    b = 12 if screen.width >= 200 else 9
+    r = 26 if screen.width >= 200 else 20
+    shadow(canvas, (x - b, y - b, x + screen.width + b, y + screen.height + b), r)
     ImageDraw.Draw(canvas).rounded_rectangle(
-        [x - b, y - b, x + screen.width + b, y + screen.height + b], 26, fill=(28, 28, 32))
+        [x - b, y - b, x + screen.width + b, y + screen.height + b], r, fill=(28, 28, 32))
     canvas.paste(screen, (x, y))
 
 
 def watch_round(canvas, screen, x, y):
-    b = 12
+    b = 12 if screen.width >= 200 else 9
     shadow(canvas, (x - b, y - b, x + screen.width + b, y + screen.height + b), 0, True)
     ImageDraw.Draw(canvas).ellipse(
         [x - b, y - b, x + screen.width + b, y + screen.height + b], fill=(28, 28, 32))
@@ -71,18 +72,40 @@ def watch_round(canvas, screen, x, y):
     canvas.paste(screen, (x, y), mask)
 
 
-def banner(store, out):
-    W, H = 720, 320
-    c = parchment(W, H)
-    rnd = Image.open(os.path.join(store, "round2", "round2_still_frostfell.png")).convert("RGB")
-    rect = Image.open(os.path.join(store, "time2", "time2_still_parchment.png")).convert("RGB")
-    rx = W - 260 - 28                 # round watch, right
-    ex = rx - 200 + 34                # Time 2 overlapping its left edge
-    watch_round(c, rnd, rx, (H - 260) // 2)
-    watch_rect(c, rect, ex, (H - 228) // 2 + 6)
+# Per watch: is it round, how many screens the banner shows, and how far
+# each sits left of the one behind it. The small screens come three to a
+# banner, the big ones two.
+WATCHES = {
+    "time2":     (False, 2, 166),
+    "round2":    (True,  2, 150),
+    "time":      (False, 3, 124),
+    "timeround": (True,  3, 112),
+}
+THEMES = ("1_parchment", "4_frostfell", "2_midnight_24h")   # front to back
 
-    # Text column: everything left of the Time 2 bezel, with a margin.
-    left, right = 40, ex - 12 - 24
+
+def banner(store, watch):
+    W, H = 720, 320
+    is_round, count, step = WATCHES[watch]
+    folder = os.path.join(store, watch)
+    if not os.path.exists(os.path.join(folder, f"{watch}_{THEMES[0]}.gif")):
+        print(f"  (no banner for {watch}: its GIFs are not in {store})")
+        return
+    screens = [gif_frame(os.path.join(folder, f"{watch}_{t}.gif"), 0) for t in THEMES[:count]]
+    c = parchment(W, H)
+    sw, sh = screens[0].size
+    place = watch_round if is_round else watch_rect
+    # The last screen at the right edge, each one before it overlapping the
+    # next from the left and a little lower, the front one lowest.
+    right = W - sw - 30
+    for i in range(count - 1, -1, -1):
+        x = right - step * (count - 1 - i)
+        y = (H - sh) // 2 + (3 * (count - 1) - 6 * i if not is_round else 0)
+        place(c, screens[i], x, y)
+    front_x = right - step * (count - 1)
+
+    # Text column: everything left of the front screen's bezel, with a margin.
+    left, right = 40, front_x - 12 - 24
     d = ImageDraw.Draw(c)
     ink, red = (60, 20, 0), (150, 0, 0)
 
@@ -97,7 +120,8 @@ def banner(store, out):
     title = fit("BOOKOSB.TTF", "Initiative", 60)
     lines = ["Animated dice tumble across", "the tray as you log your", "daily adventures."]
     small = min((fit("BOOKOS.TTF", l, 18) for l in lines), key=lambda f: f.size)
-    y = 78
+    height = kicker.size + 4 + title.size + 12 + 14 + 3 * (small.size + 5)
+    y = (H - height) // 2
     d.text((left, y), "It\u2019s Time to Roll for", font=kicker, fill=red)
     y += kicker.size + 4
     d.text((left, y), "Initiative", font=title, fill=ink)
@@ -107,8 +131,9 @@ def banner(store, out):
     for l in lines:
         d.text((left, y), l, font=small, fill=ink)
         y += small.size + 5
-    c.save(os.path.join(out, "banner_720x320.png"))
-    print("  banner_720x320.png")
+    name = f"{watch}_banner_720x320.png"
+    c.save(os.path.join(folder, name))
+    print(f"  {watch}/{name}")
 
 
 def icons(out):
@@ -147,5 +172,6 @@ def icons(out):
 
 if __name__ == "__main__":
     out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "..", "output", "store")
-    banner(out, out)
+    for watch in WATCHES:
+        banner(out, watch)
     icons(out)

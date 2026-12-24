@@ -28,6 +28,11 @@ and a C compiler.
 The watch is `emery` (Time 2), `gabbro` (Round 2), `basalt` (Time, Time
 Steel) or `chalk` (Time Round).
 
+The store page's files, four GIFs and a banner for each watch, come from
+the same renders:
+
+    tools/preview/store.sh            # into output/store
+
 `verify.sh` should end with `0 differ`. The scripts use zig
 (`pip install ziglang`) unless `CC` is set. With gcc, link the maths
 library and turn off the fortified string checks, which trip on the

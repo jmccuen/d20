@@ -15,7 +15,8 @@
 #   tools/preview/run.sh throw24    # throw with the 24-hour D20
 #   tools/preview/run.sh layouts    # the scene with each optional part turned off
 #   tools/preview/run.sh static gabbro   # same, on the round Pebble Round 2
-#   SCALE=1 tools/preview/run.sh store emery   # store frames; then store.py
+#   tools/preview/run.sh gallery    # a still of every theme and adventurer
+#   tools/preview/store.sh          # the store page's GIFs and banners, every watch
 #   CFLAGS=-DFAST_MOVING=0 tools/preview/run.sh throw   # with a compile-time switch
 #
 # Output: tools/preview/build/<platform>/<scenario>/
@@ -46,4 +47,7 @@ $CC $plat ${CFLAGS:-} -std=c11 -O1 -Wall -Wextra -Wno-unused-parameter -Wno-unus
 
 rm -rf "$build/$scenario"   # no stale frames from a longer earlier run
 "$build/preview.exe" "$build/$scenario.log" "$scenario" 2>/dev/null
-python "$here/render.py" "$build/$scenario.log" "$build/$scenario" "$root" "${SCALE:-2}"
+# RENDER=0: the draw log only, for a script that renders it itself.
+if [ "${RENDER:-1}" != 0 ]; then
+  python "$here/render.py" "$build/$scenario.log" "$build/$scenario" "$root" "${SCALE:-2}"
+fi
