@@ -143,8 +143,8 @@ def icons(out):
         return
     im = Image.open(src).convert("RGB")       # 2x render, D20 hour die
     # Bounds of the die: everything in the die's region that isn't felt.
-    region = (14, 70, 226, 292)   # felt around the D20, clear of the frame and minute dice
-    felt = im.getpixel((20, 290))
+    region = (14, 70, 226, 282)   # felt around the D20, clear of the frame and minute dice
+    felt = im.getpixel((16, 72))
     sub = im.crop(region)
     xs, ys = [], []
     for y in range(sub.height):
