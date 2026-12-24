@@ -132,10 +132,11 @@ static void layout_build(GRect screen) {
 #if defined(PBL_ROUND) && SMALL_SCREEN
   /* Round, 180 x 180: the round face below with what there is no room
    * for left out. The tray takes more of the screen, so that the dice
-   * lose as little as they can; the cloud is left of it and the familiar
-   * right of it. Under it the trail, from the left round to tonight's
-   * camp at the lower right, the flag standing beside the fire: there is
-   * nowhere beside the tray wide enough for its banner. */
+   * lose as little as they can, and the four things round it have a
+   * corner each: the cloud and the familiar above, the flag and
+   * tonight's camp below. Nowhere else beside the tray is wide enough
+   * for the banner. The trail runs under the tray from the flag's pole
+   * to the fire. */
   L->ribbon = GRect(40, 13, 100, 18);
   L->stage  = GRect(38, 33, 104, 104);
   L->info   = screen;
@@ -155,14 +156,14 @@ static void layout_build(GRect screen) {
   JourneyGeom *j = &L->journey;
   j->arc    = true;
   j->arc_c  = GPoint(90, 90);
-  j->arc_r  = 78;        j->arc_amp = 0;      j->arc_waves = 1;
-  j->arc_a0 = 150;       j->arc_a1 = 58;
+  j->arc_r  = 79;        j->arc_amp = 0;      j->arc_waves = 1;
+  j->arc_a0 = 126;       j->arc_a1 = 58;
   j->fire   = GPoint(132, 158);
-  /* From clear of the bezel to short of the banner at its usual length;
-   * a longer label (kilometres, miles) has its tail behind the adventurer
-   * at the end of the day. */
-  j->walk_t0 = 540;      j->walk_t1 = 4240;
-  j->flag_dx = -9;       j->flag_rise = 16;
+  /* From beside the pole, clear of the banner, to the fire. */
+  j->walk_t0 = 1310;     j->walk_t1 = 6150;
+  /* The pole stands where the trail starts, the banner flying out to the
+   * bezel: a long label (kilometres, miles) has its tail under it. */
+  j->flag_dx = -87;      j->flag_rise = 42;
   j->flag_dir = -1;      j->flag_small = true;
   j->glow_clip   = screen;
   j->glow_hole_c = GPoint(L->stage.origin.x + 52, L->stage.origin.y + 52);
