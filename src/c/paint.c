@@ -108,6 +108,12 @@ void paint_deinit(void) {
   s_drawing = NULL;
 }
 
+void paint_set_frame(int view, GRect frame) {
+  if (view < 0 || view >= s_n_views) return;
+  s_views[view].frame = frame;
+  for (int i = 0; i < SLOTS; i++) layer_set_frame(s_slots[i].views[view], frame);
+}
+
 void paint_mark_all(void) {
   if (s_n_views == 0) return;
   for (int i = 0; i < SLOTS; i++) s_slots[i].pending = false;

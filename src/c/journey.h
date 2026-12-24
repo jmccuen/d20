@@ -2,7 +2,7 @@
  * journey.h — the adventure scene, and every number in it lives inside
  * its object:
  *   - the camp left this morning: a burnt-out campfire, last night's
- *     sleep in its plume of smoke (no smoke without a night to report);
+ *     sleep in its plume of smoke;
  *   - a winding trail from it, the adventurer walking it as steps
  *     accumulate;
  *   - tonight's camp at the end of the trail: a lit campfire whose flame
@@ -25,6 +25,8 @@
 
 typedef struct {
   GRect   scene;        /* everything the scene draws is inside this */
+  bool    compact;      /* only the second camp, its fire and the flag: the
+                         * rest is off the screen (timeline quick view) */
   GPoint  camp;         /* bottom-centre of the burnt-out campfire */
   GPoint  fire;         /* bottom-centre of the lit campfire */
 
@@ -57,10 +59,10 @@ typedef struct {
   ThemeRole glow;       /* firelight on that surface */
 } JourneyGeom;
 
-/* origin: where the scene's coordinates start in the window. */
-void journey_init(GPoint origin, int32_t step_goal);
+void journey_init(int32_t step_goal);
 void journey_deinit(void);
-void journey_set_geometry(const JourneyGeom *geom);
+/* origin: where the scene's coordinates start in the window. */
+void journey_set_geometry(const JourneyGeom *geom, GPoint origin);
 
 void journey_set_steps(int32_t steps);
 void journey_set_goal(int32_t goal);
@@ -74,8 +76,8 @@ void journey_set_label(const char *label);
 void journey_set_animated(bool animated);
 
 /* Today's total sleep duration in seconds, written in the smoke over the
- * first camp. With no data (0), or with the smoke turned off, the camp
- * is drawn without it. */
+ * first camp: a dash with no data (0). With the smoke turned off the
+ * camp is drawn without it. */
 void journey_set_sleep_seconds(int32_t seconds);
 void journey_set_sleep_shown(bool shown);
 

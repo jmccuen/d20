@@ -252,5 +252,6 @@ int persist_write_data(uint32_t key, const void *buf, size_t n) { return (int)n;
 size_t heap_bytes_free(void) { return 50000; }
 
 struct tm g_tm;
-time_t mock_time(time_t *t) { return 1000; }
+time_t g_time = 1000;   /* what time() reports; a scenario moves it on */
+time_t mock_time(time_t *t) { if (t) *t = g_time; return g_time; }
 struct tm *mock_localtime(const time_t *t) { return &g_tm; }

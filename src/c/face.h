@@ -38,3 +38,8 @@ void face_on_settings(DictionaryIterator *iter);
 
 /* The face is back in front after a notification or a menu. */
 void face_on_focus(bool in_focus);
+
+/* The timeline quick view has come or gone: `visible_h` rows of the
+ * screen show, from the top. The whole height when nothing is in the
+ * way. */
+void face_on_unobstructed(int16_t visible_h);

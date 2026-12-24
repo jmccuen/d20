@@ -47,6 +47,19 @@ static void focus_handler(bool in_focus) {
   face_on_focus(in_focus);
 }
 
+/* The timeline quick view sliding over the bottom of the screen. The
+ * face lays itself out for where it will end up, before it moves.
+ * Subscribing is also what tells the system the face handles the quick
+ * view: without it the system squashes or shifts the face itself. */
+static void unobstructed_will_change(GRect final_area, void *context) {
+  face_on_unobstructed(final_area.size.h);
+}
+
+static void unobstructed_did_change(void *context) {
+  GRect area = layer_get_unobstructed_bounds(window_get_root_layer(s_window));
+  face_on_unobstructed(area.size.h);
+}
+
 /* --- Subscriptions that follow the settings ----------------------------- */
 
 static bool s_tap_subscribed;
@@ -127,6 +140,10 @@ static void prv_init(void) {
   app_focus_service_subscribe_handlers((AppFocusHandlers) {
     .did_focus = focus_handler,
   });
+  unobstructed_area_service_subscribe((UnobstructedAreaHandlers) {
+    .will_change = unobstructed_will_change,
+    .did_change  = unobstructed_did_change,
+  }, NULL);
   /* face_init has loaded the settings by now. */
   prv_sync_services();
 
@@ -143,6 +160,8 @@ static void prv_init(void) {
   face_on_battery(battery_state_service_peek());
   face_on_bluetooth(connection_service_peek_pebble_app_connection());
 
+  unobstructed_did_change(NULL);   /* the quick view may be up already */
+
   time_t now = time(NULL);
   struct tm *tm_now = localtime(&now);
   face_on_tick(tm_now, MINUTE_UNIT | HOUR_UNIT | DAY_UNIT);
@@ -152,6 +171,7 @@ static void prv_deinit(void) {
 #if defined(PBL_HEALTH)
   if (s_health_subscribed) health_service_events_unsubscribe();
 #endif
+  unobstructed_area_service_unsubscribe();
   app_focus_service_unsubscribe();
   connection_service_unsubscribe();
   if (s_tap_subscribed) accel_tap_service_unsubscribe();

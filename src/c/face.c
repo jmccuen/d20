@@ -26,6 +26,9 @@
  *
  * Everything health-related is read on the minute tick. Health events
  * are only subscribed to while heart rate is shown live (main.c).
+ *
+ * While the timeline quick view covers the bottom of the screen the face
+ * is laid out in what is left: see s_visible_h.
  */
 
 #include "face.h"
@@ -105,6 +108,17 @@ typedef struct {
 
 static Layout s_lay;
 
+/* Rows of the screen the timeline quick view leaves showing, from the
+ * top; 0 while it is away. Steps and battery are at the bottom of the
+ * scene, so with it up the scene is cut down to them and moved into
+ * view. */
+static int16_t s_visible_h;
+
+/* The dice stage's height on rectangular, and the least the row under it
+ * needs for the fire. */
+#define RECT_STAGE_H    120
+#define RECT_COMPACT_H   48
+
 static void layout_build(GRect screen) {
   Layout *L = &s_lay;
   memset(L, 0, sizeof(*L));
@@ -167,6 +181,15 @@ static void layout_build(GRect screen) {
   j->ink   = THEME_PAGE_INK;
   j->trail = THEME_PAGE_TRAIL;
   j->glow  = THEME_PAGE_GLOW;
+  if (s_visible_h > 0) {
+    /* The quick view covers the lower part of the circle, the tray's
+     * bottom edge included. The second camp, with the battery and the
+     * steps, moves up beside the tray; the first camp and the trail are
+     * under the quick view. */
+    j->compact = true;
+    j->fire    = GPoint(R(222), s_visible_h - R(3));
+    j->flag_dx = -R(14);
+  }
   #undef R
 #else
   /* Rectangular, 200 x 228:
@@ -196,6 +219,19 @@ static void layout_build(GRect screen) {
   L->panel   = GRect(4, 3, w - 8, L->info.size.h - 7);
   L->heart   = GPoint(23, 19);
   L->weather = GPoint(102, 18);
+  /* Quick view up, and room under the tray for a row: the ribbon goes,
+   * the tray moves to the top, and the row holds heart, cloud, flag and
+   * fire side by side. */
+  bool compact = s_visible_h >= RECT_STAGE_H + RECT_COMPACT_H;
+  if (compact) {
+    int16_t h = s_visible_h - RECT_STAGE_H;
+    L->ribbon  = GRect(0, 0, 0, 0);
+    L->stage.origin.y = 0;
+    L->info    = GRect(0, RECT_STAGE_H, w, h);
+    L->panel   = GRect(4, 1, w - 8, h - 2);
+    L->heart   = GPoint(24, h / 2);
+    L->weather = GPoint(71, h / 2);
+  }
 
   JourneyGeom *j = &L->journey;
   j->camp     = GPoint(34, 75);
@@ -212,6 +248,12 @@ static void layout_build(GRect screen) {
   }
   j->walk_t0 = 1300;  j->walk_t1 = 8300;
   j->flag_dx = 16;    j->flag_rise = 62;  j->flag_dir = -1;
+  if (compact) {
+    /* No room over the flame for the banner: the flag stands beside it. */
+    j->compact = true;
+    j->fire    = GPoint(172, L->info.size.h - 2);
+    j->flag_dx = -26;   j->flag_rise = 31;
+  }
   j->glow_clip = GRect(L->panel.origin.x + 1, L->panel.origin.y + 1,
                        L->panel.size.w - 2, L->panel.size.h - 2);
   j->ink   = THEME_INK;
@@ -375,28 +417,34 @@ static void stage_draw(GContext *ctx, GRect clip) {
   dice_draw(ctx, dice, 3, clip);
 }
 
-/* The cloud and the heart are drawn only with something to say: a
- * setting turns either off, and so does having no reading. */
-/* A report is also dropped once it is stale: the phone only sends one
- * when the weather changes or the last has nearly run out, so with the
- * phone away the cloud would otherwise show the same figure for days. */
+/* The cloud and the heart go only when their setting hides them. With
+ * nothing to say they carry a dash: a part of the scene that came and
+ * went with its data looked like a fault. */
+#define NO_READING "\xE2\x80\x94"
+
 static bool weather_shown(void) {
-  return !settings_get()->hide_weather && s_state.have_weather &&
-         time(NULL) < s_state.weather_until;
+  return !settings_get()->hide_weather;
 }
 
-static bool s_weather_drawn;   /* whether the cloud was there when last marked */
+/* A report goes stale: the phone only sends one when the weather changes
+ * or the last has nearly run out, so with the phone away the cloud would
+ * otherwise show the same figure for days. */
+static bool weather_fresh(void) {
+  return s_state.have_weather && time(NULL) < s_state.weather_until;
+}
 
-/* Repaints the cloud's place if it has come or gone. */
+static bool s_weather_fresh;   /* as the cloud was last marked */
+
+/* Repaints the cloud if its report has gone stale, or a fresh one came. */
 static void sync_weather(void) {
-  bool shown = weather_shown();
-  if (shown == s_weather_drawn) return;
-  s_weather_drawn = shown;
+  bool fresh = weather_fresh();
+  if (fresh == s_weather_fresh) return;
+  s_weather_fresh = fresh;
   paint_mark(rect_offset(widgets_weather_bounds(s_lay.weather), s_lay.info.origin));
 }
 
 static bool heart_shown(void) {
-  return settings_get()->heart_rate != HEART_RATE_HIDDEN && s_state.heart_rate > 0;
+  return settings_get()->heart_rate != HEART_RATE_HIDDEN;
 }
 
 static void ribbon_draw(GContext *ctx, GRect clip) {
@@ -421,14 +469,16 @@ static void info_draw(GContext *ctx, GRect clip) {
   journey_draw_glow(ctx, clip);
   if (weather_shown() && rect_touches(widgets_weather_bounds(s_lay.weather), clip)) {
     char temp[12];
-    format_temp(temp, sizeof(temp));
+    if (weather_fresh()) format_temp(temp, sizeof(temp));
+    else snprintf(temp, sizeof(temp), NO_READING);
     widgets_draw_weather(ctx, s_lay.weather, s_state.weather_icon, temp);
   }
   journey_draw(ctx, clip);
 
   if (heart_shown() && rect_touches(widgets_heart_bounds(s_lay.heart), clip)) {
     char hr[8];
-    snprintf(hr, sizeof(hr), "%d", s_state.heart_rate);
+    if (s_state.heart_rate > 0) snprintf(hr, sizeof(hr), "%d", s_state.heart_rate);
+    else snprintf(hr, sizeof(hr), NO_READING);
     widgets_draw_heart(ctx, s_lay.heart, hr);
   }
 #if defined(PBL_ROUND)
@@ -496,7 +546,7 @@ static void apply_settings(void) {
   widgets_apply_theme(s->familiar);
   /* The scene is laid out around what is turned off. */
   layout_build(GRect(0, 0, s_lay.screen.w, s_lay.screen.h));
-  journey_set_geometry(&s_lay.journey);
+  journey_set_geometry(&s_lay.journey, s_lay.info.origin);
   journey_set_sleep_shown(!s->hide_sleep);
   if (s->heart_rate != HEART_RATE_LIVE) s_hr_live_at = 0;
   journey_set_goal(s->step_goal);
@@ -531,9 +581,10 @@ void face_init(Window *window) {
     s_state.weather_temp_c = w.temp_c;
     s_state.weather_icon   = w.icon < WEATHER_COUNT ? w.icon : WEATHER_CLOUDY;
   }
-  s_weather_drawn = weather_shown();
+  s_weather_fresh = weather_fresh();
 
-  /* In drawing order: the info scene covers the whole screen on round. */
+  /* In drawing order: the info scene covers the whole screen on round.
+   * relayout() moves them by these places in the list. */
   const PaintView views[] = {
     { bounds,       page_draw },
     { s_lay.ribbon, ribbon_draw },
@@ -561,8 +612,8 @@ void face_init(Window *window) {
                s_lay.felt, s_lay.round_tray);
 
   widgets_init();
-  journey_init(s_lay.info.origin, settings_get()->step_goal);
-  journey_set_geometry(&s_lay.journey);
+  journey_init(settings_get()->step_goal);
+  journey_set_geometry(&s_lay.journey, s_lay.info.origin);
   apply_settings();
   APP_LOG(APP_LOG_LEVEL_INFO, "face_init done: heap %u free",
           (unsigned)heap_bytes_free());
@@ -640,7 +691,8 @@ static void set_heart_rate(int16_t bpm) {
 /* The minute's figure. The watch stops reporting it 15 minutes after
  * measuring, and may measure only once an hour, so the last one stays up
  * until there has been time for another or the watch is off the wrist
- * (the sensor's own reading is then zero). */
+ * (the sensor's own reading is then zero). After that the heart shows a
+ * dash. */
 static void poll_heart_rate(void) {
 #if defined(PBL_HEALTH)
   if (settings_get()->heart_rate == HEART_RATE_HIDDEN) return;
@@ -665,7 +717,7 @@ static void live_heart_rate(void) {
   if (settings_get()->heart_rate != HEART_RATE_LIVE) return;
   int16_t bpm =
     (int16_t)health_service_peek_current_value(HealthMetricHeartRateRawBPM);
-  if (bpm <= 0) return;   /* off the wrist: the minute's poll clears the heart */
+  if (bpm <= 0) return;   /* off the wrist: the minute's poll puts the dash up */
   time_t now = time(NULL);
   s_hr_at = now;
   s_hr_live_at = now;
@@ -835,7 +887,8 @@ void face_on_tap(AccelAxisType axis, int32_t direction) {
 
   s_flick_ms = now_at;
   physics_cancel();
-  if (!s_spot) {
+  bool entering = !s_spot;
+  if (entering) {
     tumble_cancel(&s_hour_tumble);
     tumble_cancel(&s_tens_tumble);
     tumble_cancel(&s_ones_tumble);
@@ -844,7 +897,9 @@ void face_on_tap(AccelAxisType axis, int32_t direction) {
     s_spot = true;
     mark_stage();
   }
-  physics_throw_one(&s_spot_die, (int16_t)(1 + rand() % 20));
+  /* Thrown in from the wall when it first appears; a flick while it is
+   * out rolls it again from where it lies. */
+  physics_throw_one(&s_spot_die, (int16_t)(1 + rand() % 20), entering);
 
   if (s_spot_timer) app_timer_cancel(s_spot_timer);
   s_spot_timer = app_timer_register(SPOT_SHOW_MS, spot_done, NULL);
@@ -882,7 +937,7 @@ void face_on_weather(int16_t temp_c, int16_t icon, int32_t ttl_min) {
   if (same) {
     sync_weather();   /* back from stale, perhaps: nothing else to redraw */
   } else {
-    s_weather_drawn = weather_shown();
+    s_weather_fresh = weather_fresh();
     mark_info(widgets_weather_bounds(s_lay.weather));
   }
 }
@@ -890,10 +945,39 @@ void face_on_weather(int16_t temp_c, int16_t icon, int32_t ttl_min) {
 void face_on_settings(DictionaryIterator *iter) {
   if (!settings_apply(iter)) return;
   apply_settings();
-  s_weather_drawn = weather_shown();
+  s_weather_fresh = weather_fresh();
   paint_mark_all();
 }
 
 void face_on_focus(bool in_focus) {
   if (in_focus) paint_mark_all();
+}
+
+/* Lays the face out again for s_visible_h. The dice keep their places on
+ * the stage; the stage and the scene are what move. */
+static void relayout(void) {
+  /* A roll in flight holds the old stage: it ends where it was going. */
+  physics_cancel();
+  tumble_cancel(&s_hour_tumble);
+  tumble_cancel(&s_tens_tumble);
+  tumble_cancel(&s_ones_tumble);
+
+  layout_build(GRect(0, 0, s_lay.screen.w, s_lay.screen.h));
+  paint_set_frame(1, s_lay.ribbon);
+  paint_set_frame(2, s_lay.stage);
+  paint_set_frame(3, s_lay.info);
+  tumble_init(&s_hour_tumble, &s_hour_die, s_lay.stage);
+  tumble_init(&s_tens_tumble, &s_tens_die, s_lay.stage);
+  tumble_init(&s_ones_tumble, &s_ones_die, s_lay.stage);
+  physics_init(s_lay.stage, &s_hour_die, &s_tens_die, &s_ones_die,
+               s_lay.felt, s_lay.round_tray);
+  journey_set_geometry(&s_lay.journey, s_lay.info.origin);
+  paint_mark_all();
+}
+
+void face_on_unobstructed(int16_t visible_h) {
+  if (visible_h >= s_lay.screen.h) visible_h = 0;
+  if (visible_h == s_visible_h) return;
+  s_visible_h = visible_h;
+  relayout();
 }

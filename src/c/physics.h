@@ -29,8 +29,10 @@ void physics_deinit(void);
 void physics_throw(int16_t hour_value, int16_t tens_value, int16_t ones_value);
 
 /* Throws one die alone across the tray (the free D20 roll); it settles
- * on `value`, back where it was. The die must outlive the throw. */
-void physics_throw_one(Die *die, int16_t value);
+ * on `value`, back where it was. from_edge: it comes in from the tray's
+ * wall, as if thrown in, where otherwise it sets off from where it lies.
+ * The die must outlive the throw. */
+void physics_throw_one(Die *die, int16_t value, bool from_edge);
 
 /* True while a throw is in progress. physics owns the dice's position
  * and orientation for that time. */

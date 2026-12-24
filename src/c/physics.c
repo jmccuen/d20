@@ -105,6 +105,7 @@ typedef struct {
   /* Simulation (raw, unbent). */
   int32_t  px, py, vx, vy;     /* Q8 */
   int32_t  twist, speed0;
+  bool     from_edge;          /* launched from the tray's wall, not from home */
 
   /* Plan results. */
   int32_t  end_x, end_y;       /* where the raw sim stops, Q8 */
@@ -186,6 +187,29 @@ static int32_t smooth(int32_t u) {
 
 /* --- Simulation --------------------------------------------------------- */
 
+/* Where a die thrown in towards `dir` comes from: the point of the wall
+ * straight behind home, so its first leg crosses the tray through home. */
+static void edge_start(const Body *b, int32_t dir, int32_t *x, int32_t *y) {
+  int32_t ux = cos_lookup(dir), uy = sin_lookup(dir);
+  int32_t r = b->fly_r;
+  if (s_round) {
+    int32_t lim = (s_tray.size.w / 2 - r) * POS_SCALE;
+    *x = (s_tray.origin.x + s_tray.size.w / 2) * POS_SCALE - (int32_t)((int64_t)ux * lim / TRIG_MAX_RATIO);
+    *y = (s_tray.origin.y + s_tray.size.h / 2) * POS_SCALE - (int32_t)((int64_t)uy * lim / TRIG_MAX_RATIO);
+    return;
+  }
+  /* How far back along the launch direction each pair of walls is. */
+  int32_t hx = b->home_x * POS_SCALE, hy = b->home_y * POS_SCALE;
+  int64_t tx = INT32_MAX, ty = INT32_MAX;
+  if (ux > 0) tx = (int64_t)(hx - (s_tray.origin.x + r) * POS_SCALE) * TRIG_MAX_RATIO / ux;
+  if (ux < 0) tx = (int64_t)((s_tray.origin.x + s_tray.size.w - r) * POS_SCALE - hx) * TRIG_MAX_RATIO / -ux;
+  if (uy > 0) ty = (int64_t)(hy - (s_tray.origin.y + r) * POS_SCALE) * TRIG_MAX_RATIO / uy;
+  if (uy < 0) ty = (int64_t)((s_tray.origin.y + s_tray.size.h - r) * POS_SCALE - hy) * TRIG_MAX_RATIO / -uy;
+  int64_t t = tx < ty ? tx : ty;
+  *x = hx - (int32_t)(t * ux / TRIG_MAX_RATIO);
+  *y = hy - (int32_t)(t * uy / TRIG_MAX_RATIO);
+}
+
 static void sim_reset(uint32_t seed) {
   s_rng = seed;
   for (int i = 0; i < s_count; i++) {
@@ -197,6 +221,7 @@ static void sim_reset(uint32_t seed) {
       int32_t slice = TRIG_MAX_ANGLE / SECTORS;
       dir = s_sector * slice + dir % slice;
     }
+    if (b->from_edge) edge_start(b, dir, &b->px, &b->py);
     int32_t speed = rng_in(SPEED_MIN, SPEED_MAX);
     /* The big hour die is thrown a little more gently; a die alone in
      * the tray has the room for a full throw. */
@@ -500,7 +525,8 @@ static void plan(void) {
 static int32_t flight_amount(const Body *b) {
   if (b->travel <= 0) return 0;
   int32_t f = (int32_t)((int64_t)b->walked * 1024 / b->travel);   /* 0..1024 */
-  int32_t in  = smooth(f * 100 / FLIGHT_IN_PCT);
+  /* A die thrown in from the wall is in flight from its first frame. */
+  int32_t in  = b->from_edge ? 1024 : smooth(f * 100 / FLIGHT_IN_PCT);
   int32_t out = smooth((1024 - f) * 100 / FLIGHT_OUT_PCT);
   return in < out ? in : out;
 }
@@ -575,7 +601,7 @@ void physics_deinit(void) {
 }
 
 /* Throws the first `count` bodies' dice; they settle on `values`. */
-static void start_throw(Die **dice, const int16_t *values, int count) {
+static void start_throw(Die **dice, const int16_t *values, int count, bool from_edge) {
   /* An earlier throw is torn down with its own body count. */
   if (s_anim) animation_unschedule(s_anim);
   s_anim = NULL;
@@ -590,12 +616,16 @@ static void start_throw(Die **dice, const int16_t *values, int count) {
     b->home_y = b->die->center.y;
     b->home_r = b->die->radius;
     b->fly_r  = (int16_t)(b->home_r * FLIGHT_SCALE_PCT / 100);
+    b->from_edge = from_edge;
     b->start = b->die->orient;
     b->die->value  = values[i];
     b->die->moving = true;
   }
   plan();
   s_steps_done = 0;
+  /* The dice are where the throw starts before the first frame: one
+   * thrown in from the wall is never seen lying at home first. */
+  apply_frame();
 
   Animation *anim = animation_create();
   if (!anim) {
@@ -616,11 +646,11 @@ static void start_throw(Die **dice, const int16_t *values, int count) {
 
 void physics_throw(int16_t hour_value, int16_t tens_value, int16_t ones_value) {
   int16_t values[MAX_BODIES] = { hour_value, tens_value, ones_value };
-  start_throw(s_time_dice, values, MAX_BODIES);
+  start_throw(s_time_dice, values, MAX_BODIES, false);
 }
 
-void physics_throw_one(Die *die, int16_t value) {
-  start_throw(&die, &value, 1);
+void physics_throw_one(Die *die, int16_t value, bool from_edge) {
+  start_throw(&die, &value, 1, from_edge);
 }
 
 bool physics_is_active(void) {

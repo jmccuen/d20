@@ -8,6 +8,22 @@ extern bool g_24h;
 int mock_anim_step(uint32_t dt);
 int mock_fire_timers(void);
 extern unsigned long g_now_ms;
+extern time_t g_time;
+
+/* Rows the timeline quick view leaves showing (PebbleOS: 59 rows off the
+ * bottom of a rectangular screen at the large text size, everything
+ * below 112/180 of a round one). */
+#ifdef PBL_ROUND
+#define QUICK_VIEW_Y (PBL_DISPLAY_HEIGHT * 112 / 180)
+#else
+#define QUICK_VIEW_Y (PBL_DISPLAY_HEIGHT - 59)
+#endif
+
+/* Draws the quick view's place over the last frame, as a plain slab. */
+static void quick_view_slab(void) {
+  fprintf(g_out, "BEGIN 0 0 %d %d\nRECT %d 0 %d %d %d 0\nEND\n", PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT,
+          0xEA, QUICK_VIEW_Y, PBL_DISPLAY_WIDTH, PBL_DISPLAY_HEIGHT - QUICK_VIEW_Y);
+}
 void mock_render(Layer *root);
 DictionaryIterator *mock_dict(int n, const uint32_t *keys, const char **vals);
 struct Window { Layer *root; GColor bg; };
@@ -275,12 +291,12 @@ int main(int argc, char **argv) {
       sprintf(b1, "%d", (val)); face_on_settings(mock_dict(1, k1, v1)); } while (0)
     int events = argc > 3 ? atoi(argv[3]) : 160;
     int h = 10, m = 25, yday = 146, n = 0;
-    bool bt = true;
+    bool bt = true, quick_view = false;
     char name[16];
     for (int i = 0; i < events; i++) {
       bool tick = false;
       TimeUnits units = MINUTE_UNIT;
-      switch (RND(16)) {
+      switch (RND(18)) {
         case 0: case 1: case 2:                       /* a minute passes */
           tick = true; break;
         case 3:                                       /* the hour is about to turn */
@@ -296,9 +312,10 @@ int main(int argc, char **argv) {
           bool plugged = RND(4) == 0;
           face_on_battery((BatteryChargeState){ .charge_percent = pct, .is_plugged = plugged }); break;
         }
-        case 9: {
+        case 9: {                                     /* some reports go stale within minutes */
           int temp = RND(60) - 15;
-          face_on_weather(temp, RND(6), 0); break;
+          int icon = RND(6);
+          face_on_weather(temp, icon, RND(3) ? 0 : 2 + RND(5)); break;
         }
         case 10:
           g_hr = RND(5) ? 48 + RND(140) : 0; face_on_health(HealthEventHeartRateUpdate); break;
@@ -311,6 +328,11 @@ int main(int argc, char **argv) {
           g_sleep = RND(4) ? RND(10 * 3600) : 0; tick = true; break;
         case 14:                                      /* the D20 has been on show long enough */
           mock_fire_timers(); break;
+        case 15:                                      /* the timeline quick view comes or goes */
+          quick_view = !quick_view;
+          face_on_unobstructed(quick_view ? QUICK_VIEW_Y : PBL_DISPLAY_HEIGHT); break;
+        case 16:                                      /* hours pass: readings and reports go stale */
+          g_time += 3 * 3600; tick = true; break;
         default:
           switch (RND(14)) {
             case 0: SET1(MESSAGE_KEY_THEME, RND(4)); break;
@@ -331,6 +353,7 @@ int main(int argc, char **argv) {
           break;
       }
       if (tick) {
+        g_time += 60;
         if (++m >= 60) {
           m = 0; units |= HOUR_UNIT;
           if (++h >= 24) { h = 0; yday = (yday + 1) % 365; units |= DAY_UNIT; g_steps = 0; g_dist = 0; }
@@ -352,6 +375,48 @@ int main(int argc, char **argv) {
     }
     #undef RND
     #undef SET1
+  } else if (!strcmp(mode, "transitions") || !strcmp(mode, "transitions_ref")) {
+    /* A roll cut across by the battery running low, by falling asleep or
+     * by the quick view must leave the face as it would be had nothing
+     * been rolling. verify.sh compares this run's frames with the _ref
+     * run's, which goes straight to each end state. */
+    bool ref = !strcmp(mode, "transitions_ref");
+    { uint32_t k[] = { MESSAGE_KEY_FLICK_D20 }; const char *on[] = { "1" };
+      face_on_settings(mock_dict(1, k, on)); }
+
+    /* The battery falls under 20% while the D20 is in the air. */
+    if (!ref) { tap(); for (int i = 0; i < 10; i++) mock_anim_step(33); }
+    face_on_battery((BatteryChargeState){ .charge_percent = 15 });
+    if (!ref) { settle(); mock_fire_timers(); settle(); }
+    set_time(10, 26); face_on_tick(&g_tm, MINUTE_UNIT); settle();
+    face_on_focus(true); frame("low_battery_mid_throw");
+
+    /* Asleep while a minute's tumble is turning, a flick in bed, awake. */
+    face_on_battery((BatteryChargeState){ .charge_percent = 85 });
+    if (!ref) {
+      set_time(10, 27); face_on_tick(&g_tm, MINUTE_UNIT);
+      for (int i = 0; i < 3; i++) mock_anim_step(33);
+      g_activities = HealthActivitySleep;
+      set_time(10, 28); face_on_tick(&g_tm, MINUTE_UNIT);
+      for (int i = 0; i < 5; i++) mock_anim_step(33);
+      tap();
+      set_time(10, 29); face_on_tick(&g_tm, MINUTE_UNIT); settle();
+      g_activities = 0;
+    }
+    set_time(10, 30); face_on_tick(&g_tm, MINUTE_UNIT); settle();
+    face_on_focus(true); frame("asleep_mid_tumble");
+
+    /* The quick view arrives mid-throw and leaves mid-tumble. */
+    if (!ref) {
+      tap(); for (int i = 0; i < 8; i++) mock_anim_step(33);
+      face_on_unobstructed(QUICK_VIEW_Y);
+      settle(); mock_fire_timers(); settle();
+      set_time(10, 31); face_on_tick(&g_tm, MINUTE_UNIT);
+      for (int i = 0; i < 3; i++) mock_anim_step(33);
+      face_on_unobstructed(PBL_DISPLAY_HEIGHT);
+    }
+    set_time(10, 32); face_on_tick(&g_tm, MINUTE_UNIT); settle();
+    face_on_focus(true); frame("quick_view_mid_roll");
   } else if (!strcmp(mode, "layouts")) {
     /* The scene with each of its optional parts turned off, then with
      * nothing to show in them. */
@@ -367,9 +432,22 @@ int main(int argc, char **argv) {
       frame(v[i].name);
     }
     { const char *vals[] = { "0", "30", "1" }; face_on_settings(mock_dict(3, k, vals)); }
-    g_hr = 0; g_sleep = 0;
+    g_hr = 0; g_sleep = 0; g_time += 4 * 3600;
     set_time(10, 26); face_on_tick(&g_tm, MINUTE_UNIT); settle();
     frame("no_readings");
+    face_on_unobstructed(QUICK_VIEW_Y);
+    frame("quick_view_no_readings");
+    quick_view_slab();
+    g_hr = 72; g_sleep = 6 * 3600 + 720; face_on_weather(28, 1, 0);
+    set_time(10, 27); face_on_tick(&g_tm, MINUTE_UNIT); settle();
+    face_on_unobstructed(PBL_DISPLAY_HEIGHT);
+    face_on_unobstructed(QUICK_VIEW_Y);
+    frame("quick_view");
+    quick_view_slab();
+    tap();
+    for (int i = 0; i < 14; i++) mock_anim_step(33);
+    frame("quick_view_d20");
+    quick_view_slab();
   } else if (!strcmp(mode, "throw24")) {
     hour_mode("2"); set_time(22, 47); face_on_tick(&g_tm, MINUTE_UNIT | HOUR_UNIT); settle();
     tap();

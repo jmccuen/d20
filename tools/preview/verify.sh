@@ -8,6 +8,10 @@
 # change that marked too small a rectangle, or none. The first few are
 # saved as PNG pairs in tools/preview/build/<platform>/verify/.
 #
+# Then the `transitions` scenario: a roll cut across by a low battery, by
+# sleep or by the timeline quick view must end in the same picture as
+# going straight to that state (`transitions_ref`).
+#
 # Needs what run.sh needs.
 #
 #   tools/preview/verify.sh            # emery
@@ -38,4 +42,10 @@ for mode in partial full; do
 done
 
 rm -rf "$build/verify"
-python "$here/verify.py" "$build/verify_partial.log" "$build/verify_full.log" "$root" "$build/verify"
+status=0
+python "$here/verify.py" "$build/verify_partial.log" "$build/verify_full.log" "$root" "$build/verify" || status=1
+
+"$build/verify_partial.exe" "$build/transitions.log" transitions 2>/dev/null
+"$build/verify_partial.exe" "$build/transitions_ref.log" transitions_ref 2>/dev/null
+python "$here/verify.py" "$build/transitions.log" "$build/transitions_ref.log" "$root" "$build/verify/transitions" || status=1
+exit $status

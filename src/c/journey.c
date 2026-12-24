@@ -192,8 +192,9 @@ static int32_t sleep_hours(int32_t seconds) {
   return seconds <= 0 ? -1 : (seconds + 1800) / 3600;
 }
 
-static bool smoke_shown(void) {
-  return s_j.sleep_shown && sleep_hours(s_j.sleep_secs) >= 0;
+/* Nothing of the first camp or the trail shows in the compact scene. */
+static void mark_camp(void) {
+  if (!s_j.g.compact) mark(camp_rect(&s_j.g));
 }
 
 /* --- Slide animation ---------------------------------------------------- */
@@ -201,6 +202,10 @@ static bool smoke_shown(void) {
 /* Puts the adventurer at `p`: where they were and where they are both
  * need repainting. */
 static void walker_move(int32_t p) {
+  if (s_j.g.compact) {
+    s_j.p_current = p;
+    return;
+  }
   GRect before = walker_rect(walker_foot());
   s_j.p_current = p;
   mark(rect_union(before, walker_rect(walker_foot())));
@@ -274,8 +279,7 @@ static void retarget(uint32_t duration_ms, bool force) {
 
 /* --- Public API --------------------------------------------------------- */
 
-void journey_init(GPoint origin, int32_t step_goal) {
-  s_j.origin = origin;
+void journey_init(int32_t step_goal) {
   s_j.goal  = step_goal > 0 ? step_goal : 10000;
   s_j.battery = 100;
   s_j.animated = true;
@@ -327,8 +331,9 @@ void journey_set_adventurer(uint8_t who) {
   mark(s_j.g.scene);
 }
 
-void journey_set_geometry(const JourneyGeom *geom) {
+void journey_set_geometry(const JourneyGeom *geom, GPoint origin) {
   s_j.g = *geom;
+  s_j.origin = origin;
   s_j.flag = flag_rect(&s_j.g, s_j.label);
   mark(s_j.g.scene);
 }
@@ -361,20 +366,20 @@ void journey_set_label(const char *label) {
 void journey_set_sleeping(bool sleeping) {
   if (sleeping == s_j.sleeping) return;
   s_j.sleeping = sleeping;
-  mark(s_j.g.scene);   /* the whole trail thins out */
+  if (!s_j.g.compact) mark(s_j.g.scene);   /* the whole trail thins out */
   retarget(SLIDE_SLEEP_MS, true);
 }
 
 void journey_set_sleep_shown(bool shown) {
   if (shown == s_j.sleep_shown) return;
   s_j.sleep_shown = shown;
-  mark(camp_rect(&s_j.g));
+  mark_camp();
 }
 
 void journey_set_sleep_seconds(int32_t seconds) {
   bool shown = sleep_hours(seconds) != sleep_hours(s_j.sleep_secs);
   s_j.sleep_secs = seconds;
-  if (shown) mark(camp_rect(&s_j.g));
+  if (shown) mark_camp();
 }
 
 void journey_set_battery(uint8_t pct) {
@@ -515,7 +520,7 @@ void journey_draw(GContext *ctx, GRect clip) {
   graphics_context_set_stroke_width(ctx, 2);
   int16_t len = trail_length(g);
   int16_t on = 3, period = s_j.sleeping ? 11 : 8;
-  for (int16_t d = 0; d < len; d += period) {
+  for (int16_t d = 0; d < len && !g->compact; d += period) {
     int16_t e = d + on < len ? d + on : len;
     GPoint a = trail_point(g, (int32_t)d * TRAIL_MAX / len);
     GPoint b = trail_point(g, (int32_t)e * TRAIL_MAX / len);
@@ -537,13 +542,19 @@ void journey_draw(GContext *ctx, GRect clip) {
               st == 0 ? GColorWhite : GColorBlack);
   }
 
+  if (g->compact) return;
+
   /* The burnt-out campfire, last night's sleep (whole hours) in its
    * smoke: fixed black on the fixed grey plume. */
   if (rect_touches(camp_rect(g), clip)) {
-    if (smoke_shown()) {
+    if (s_j.sleep_shown) {
       draw_bottom_centred(ctx, s_camp, g->camp.x, g->camp.y);
       char buf[8];
-      snprintf(buf, sizeof(buf), "%ldh", (long)sleep_hours(s_j.sleep_secs));
+      if (sleep_hours(s_j.sleep_secs) < 0) {
+        snprintf(buf, sizeof(buf), "\xE2\x80\x94");
+      } else {
+        snprintf(buf, sizeof(buf), "%ldh", (long)sleep_hours(s_j.sleep_secs));
+      }
       text_draw(ctx, buf, strlen(buf) > 2 ? TEXT_14 : TEXT_18,
                 GPoint(g->camp.x, g->camp.y - CAMP_H + CAMP_SMOKE_Y), TEXT_CENTRE,
                 GColorBlack);

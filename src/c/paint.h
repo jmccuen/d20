@@ -49,6 +49,10 @@ typedef struct {
 void paint_init(Window *window, const PaintView *views, int n_views);
 void paint_deinit(void);
 
+/* Moves or resizes a view (by its place in the list given to
+ * paint_init); an empty frame takes it off the screen. It marks nothing. */
+void paint_set_frame(int view, GRect frame);
+
 /* `rect` (window coordinates) has changed and needs drawing again. */
 void paint_mark(GRect rect);
 void paint_mark_all(void);
