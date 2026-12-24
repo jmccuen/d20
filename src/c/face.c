@@ -7,8 +7,7 @@
  * own frames. The draw functions read s_state and the static Die
  * instances and dispatch to the module draw functions. All colours come
  * from theme.c; all positions come from the Layout built in
- * layout_build() — one for rectangular screens (emery), one for round
- * (gabbro).
+ * layout_build() — one for each of the four watches (platform.h).
  *
  * Animations:
  *   - Hour change   -> TUMBLE_QUICK on the hour die
@@ -38,6 +37,7 @@
 #include "journey.h"
 #include "paint.h"
 #include "physics.h"
+#include "platform.h"
 #include "settings.h"
 #include "theme.h"
 #include "tumble.h"
@@ -115,15 +115,62 @@ static Layout s_lay;
 static int16_t s_visible_h;
 
 /* The dice stage's height on rectangular, and the least the row under it
- * needs for the fire. */
+ * needs for the fire. On the Time that is less than the flame at its
+ * tallest, whose tip the row cuts off. */
+#if SMALL_SCREEN
+#define RECT_STAGE_H     88
+#define RECT_COMPACT_H   29
+#else
 #define RECT_STAGE_H    120
 #define RECT_COMPACT_H   48
+#endif
 
 static void layout_build(GRect screen) {
   Layout *L = &s_lay;
   memset(L, 0, sizeof(*L));
   L->screen = screen.size;
-#if defined(PBL_ROUND)
+#if defined(PBL_ROUND) && SMALL_SCREEN
+  /* Round, 180 x 180: the round face below with what there is no room
+   * for left out. The tray takes more of the screen, so that the dice
+   * lose as little as they can; the cloud is left of it and the familiar
+   * right of it. Under it the trail, from the left round to tonight's
+   * camp at the lower right, the flag standing beside the fire: there is
+   * nowhere beside the tray wide enough for its banner. */
+  L->ribbon = GRect(40, 13, 100, 18);
+  L->stage  = GRect(38, 33, 104, 104);
+  L->info   = screen;
+  L->felt   = GRect(0, 0, 104, 104);
+  L->round_tray = true;
+  L->tray_frame = 5;
+  L->hour_r = 28;  L->hour24_r = 30;  L->minute_r = 17;
+  L->hour_c = GPoint(35, 52);
+  L->tens_c = GPoint(74, 35);
+  L->ones_c = GPoint(77, 70);
+  L->spot_c = GPoint(52, 52);
+  L->spot_r = 39;
+
+  L->weather  = GPoint(34, 47);
+  L->familiar = GPoint(152, 52);
+
+  JourneyGeom *j = &L->journey;
+  j->arc    = true;
+  j->arc_c  = GPoint(90, 90);
+  j->arc_r  = 78;        j->arc_amp = 0;      j->arc_waves = 1;
+  j->arc_a0 = 150;       j->arc_a1 = 58;
+  j->fire   = GPoint(132, 158);
+  /* From clear of the bezel to short of the banner at its usual length;
+   * a longer label (kilometres, miles) has its tail behind the adventurer
+   * at the end of the day. */
+  j->walk_t0 = 540;      j->walk_t1 = 4240;
+  j->flag_dx = -9;       j->flag_rise = 16;
+  j->flag_dir = -1;      j->flag_small = true;
+  j->glow_clip   = screen;
+  j->glow_hole_c = GPoint(L->stage.origin.x + 52, L->stage.origin.y + 52);
+  j->glow_hole_r = 52;
+  j->ink   = THEME_PAGE_INK;
+  j->trail = THEME_PAGE_TRAIL;
+  j->glow  = THEME_PAGE_GLOW;
+#elif defined(PBL_ROUND)
   /* Round: date pill at the top, round tray in the middle, and the
    * journey curving around the tray: the camp on the left, the route
    * running down and around the bottom of the screen, the flag on the
@@ -191,6 +238,57 @@ static void layout_build(GRect screen) {
     j->flag_dx = -R(14);
   }
   #undef R
+#elif SMALL_SCREEN
+  /* Rectangular, 144 x 168:
+   *   0  - 20   ribbon: date, familiar
+   *   20 - 108  dice stage
+   *   108 - 168 info: the scene, with no first camp and no heart. The
+   *             cloud is in the sky over the trail, which runs from the
+   *             left edge to tonight's camp; the flag flies over the fire
+   *             and the adventurer walks under both. */
+  int16_t w = screen.size.w;
+  L->ribbon = GRect(0, 0, w, 20);
+  L->stage  = GRect(0, 20, w, RECT_STAGE_H);
+  L->info   = GRect(0, 20 + RECT_STAGE_H, w, screen.size.h - 20 - RECT_STAGE_H);
+  L->tray_frame = 5;
+  L->felt   = GRect(5, 5, w - 10, RECT_STAGE_H - 10);
+  L->hour_r = 34;  L->hour24_r = 36;  L->minute_r = 19;
+  L->hour_c = GPoint(44, 44);
+  L->tens_c = GPoint(105, 25);
+  L->ones_c = GPoint(115, 63);
+  L->spot_c = GPoint(w / 2, 44);
+  L->spot_r = 35;
+
+  L->panel   = GRect(3, 1, w - 6, L->info.size.h - 3);
+  L->weather = GPoint(52, 13);
+  bool compact = s_visible_h >= RECT_STAGE_H + RECT_COMPACT_H;
+  if (compact) {
+    int16_t h = s_visible_h - RECT_STAGE_H;
+    L->ribbon  = GRect(0, 0, 0, 0);
+    L->stage.origin.y = 0;
+    L->info    = GRect(0, RECT_STAGE_H, w, h);
+    L->panel   = GRect(3, 1, w - 6, h - 2);
+    L->weather = GPoint(38, h / 2);
+  }
+
+  JourneyGeom *j = &L->journey;
+  j->fire     = GPoint(121, 56);
+  j->trail_x0 = 10;   j->trail_x1 = 106;
+  j->mid = 53;        j->amp = 2;
+  j->period = 64;     j->low_x = 52;
+  j->walk_t0 = 1500;  j->walk_t1 = 8100;
+  j->flag_dx = 8;     j->flag_rise = 50;  j->flag_dir = -1;
+  j->flag_small = true;
+  if (compact) {
+    j->compact = true;
+    j->fire    = GPoint(122, L->info.size.h - 2);
+    j->flag_dx = -22;   j->flag_rise = 22;
+  }
+  j->glow_clip = GRect(L->panel.origin.x + 1, L->panel.origin.y + 1,
+                       L->panel.size.w - 2, L->panel.size.h - 2);
+  j->ink   = THEME_INK;
+  j->trail = THEME_TRAIL;
+  j->glow  = THEME_GLOW;
 #else
   /* Rectangular, 200 x 228:
    *   0  - 28   ribbon: quill, date, familiar
@@ -444,7 +542,7 @@ static void sync_weather(void) {
 }
 
 static bool heart_shown(void) {
-  return settings_get()->heart_rate != HEART_RATE_HIDDEN;
+  return HAS_HEART && settings_get()->heart_rate != HEART_RATE_HIDDEN;
 }
 
 static void ribbon_draw(GContext *ctx, GRect clip) {
@@ -475,12 +573,14 @@ static void info_draw(GContext *ctx, GRect clip) {
   }
   journey_draw(ctx, clip);
 
+#if HAS_HEART
   if (heart_shown() && rect_touches(widgets_heart_bounds(s_lay.heart), clip)) {
     char hr[8];
     if (s_state.heart_rate > 0) snprintf(hr, sizeof(hr), "%d", s_state.heart_rate);
     else snprintf(hr, sizeof(hr), NO_READING);
     widgets_draw_heart(ctx, s_lay.heart, hr);
   }
+#endif
 #if defined(PBL_ROUND)
   if (rect_touches(widgets_familiar_bounds(s_lay.familiar), clip)) {
     widgets_draw_familiar(ctx, s_lay.familiar, s_state.bluetooth, true);
@@ -675,6 +775,7 @@ static void show_time(const struct tm *tt) {
  * a workout and for up to a minute at a time otherwise, as often as the
  * watch's own Health setting says. The face never makes it measure. */
 
+#if defined(PBL_HEALTH) && HAS_HEART
 #define HR_KEEP_S       (70 * 60)
 #define HR_LIVE_KEEP_S  90
 #define HR_LIVE_GAP_MS  2000
@@ -694,7 +795,6 @@ static void set_heart_rate(int16_t bpm) {
  * (the sensor's own reading is then zero). After that the heart shows a
  * dash. */
 static void poll_heart_rate(void) {
-#if defined(PBL_HEALTH)
   if (settings_get()->heart_rate == HEART_RATE_HIDDEN) return;
   time_t now = time(NULL);
   if (now - s_hr_live_at < HR_LIVE_KEEP_S) return;   /* following the sensor */
@@ -707,13 +807,11 @@ static void poll_heart_rate(void) {
     return;
   }
   set_heart_rate(bpm);
-#endif
 }
 
 /* A reading as the sensor makes it. Redrawn every HR_LIVE_GAP_MS at
  * most: they come a second apart and seldom agree. */
 static void live_heart_rate(void) {
-#if defined(PBL_HEALTH)
   if (settings_get()->heart_rate != HEART_RATE_LIVE) return;
   int16_t bpm =
     (int16_t)health_service_peek_current_value(HealthMetricHeartRateRawBPM);
@@ -725,8 +823,11 @@ static void live_heart_rate(void) {
   if (ms - s_hr_drawn_ms < HR_LIVE_GAP_MS) return;
   s_hr_drawn_ms = ms;
   set_heart_rate(bpm);
-#endif
 }
+#else
+static void poll_heart_rate(void) {}
+static void live_heart_rate(void) {}
+#endif
 
 static void poll_sleeping(void) {
 #if defined(PBL_HEALTH)

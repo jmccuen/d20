@@ -6,7 +6,13 @@
  * there, so the numbers here needs to match the enums in theme.h / settings.h.
  * WEATHER_INTERVAL is also read by index.js, from Clay's stored settings:
  * it is how often the phone looks the weather up.
+ *
+ * The Time, Time Steel and Time Round have no heart rate sensor, and no
+ * room in the scene for last night's sleep: SCENE_BIG keeps those two
+ * settings off their page.
  */
+
+var SCENE_BIG = ['NOT_PLATFORM_BASALT', 'NOT_PLATFORM_CHALK'];
 
 module.exports = [
   { type: 'heading', defaultValue: 'Initiative' },
@@ -99,6 +105,7 @@ module.exports = [
       { type: 'text', defaultValue: 'Hide displays you don\'t use.' },
       {
         type: 'radiogroup', messageKey: 'HEART_RATE', label: 'Heart rate', defaultValue: '0',
+        capabilities: SCENE_BIG,
         description: 'Update HR up to every minute, on every change (eg when in a workout), or hide entirely',
         options: [
           { label: 'Max once per minute', value: '0' },
@@ -119,7 +126,8 @@ module.exports = [
         ]
       },
       {
-        type: 'toggle', messageKey: 'SHOW_SLEEP', label: 'Last night\'s sleep', defaultValue: true
+        type: 'toggle', messageKey: 'SHOW_SLEEP', label: 'Last night\'s sleep', defaultValue: true,
+        capabilities: SCENE_BIG
       }
     ]
   },

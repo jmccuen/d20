@@ -59,7 +59,11 @@
 #define WALL_BOUNCE   205
 #define DIE_BOUNCE    220
 
-/* Launch speed, Q8 px per step. The hour die is heavier: slower. With
+/* The speeds and distances below are for the Time 2's tray. A smaller
+ * tray has them all cut down by s_scale_pct, so that a throw crosses it
+ * the same number of times in the same time.
+ *
+ * Launch speed, Q8 px per step. The hour die is heavier: slower. With
  * wall and die losses a throw rolls for roughly 1-1.5 s. */
 #define SPEED_MIN     (11 * POS_SCALE / 2)
 #define SPEED_MAX     (10 * POS_SCALE)
@@ -132,6 +136,7 @@ static Die       *s_time_dice[MAX_BODIES];
 static int        s_count = MAX_BODIES;   /* bodies in this throw: 3, or 1 */
 static GRect      s_stage;
 static GRect      s_tray;
+static int32_t    s_scale_pct = 100;   /* the tray's size, percent of the Time 2's */
 static int16_t    s_rim;           /* the tray's edge inside s_tray: crossed in flight, not rested on */
 static bool       s_round;
 static Animation *s_anim;
@@ -262,7 +267,7 @@ static void sim_reset(uint32_t seed) {
       aim_point(b, &ax, &ay);
       edge_start(b, dir, ax, ay, &b->px, &b->py);
     }
-    int32_t speed = rng_in(SPEED_MIN, SPEED_MAX);
+    int32_t speed = rng_in(SPEED_MIN, SPEED_MAX) * s_scale_pct / 100;
     /* The big hour die is thrown a little more gently; a die alone in
      * the tray has the room for a full throw. */
     if (s_count > 1 && b->die->type != DIE_TENS && b->die->type != DIE_ONES) {
@@ -369,12 +374,13 @@ static void sim_step(void) {
     b->vx = b->vx * LIN_DAMP / 256;
     b->vy = b->vy * LIN_DAMP / 256;
     int32_t sp = len_q8(b->vx, b->vy);
-    if (sp <= FRICTION) {
+    int32_t friction = FRICTION * s_scale_pct / 100;
+    if (sp <= friction) {
       b->vx = 0;
       b->vy = 0;
     } else {
-      b->vx -= b->vx * FRICTION / sp;
-      b->vy -= b->vy * FRICTION / sp;
+      b->vx -= b->vx * friction / sp;
+      b->vy -= b->vy * friction / sp;
     }
   }
   for (int i = 0; i < s_count; i++) {
@@ -456,6 +462,7 @@ static int32_t try_seed(uint32_t seed) {
     int32_t min_travel = s_count == 1 ? MIN_TRAVEL_ALONE
                        : (b->die->type == DIE_TENS || b->die->type == DIE_ONES)
                        ? MIN_TRAVEL_MINUTE : MIN_TRAVEL_HOUR;
+    min_travel = min_travel * s_scale_pct / 100;
     int32_t short_by = min_travel - b->travel / POS_SCALE;
     if (short_by > 0) {
       score += 4096 + short_by * 64;
@@ -641,6 +648,10 @@ void physics_init(GRect stage, Die *hour, Die *tens, Die *ones,
                   GRect tray_bounds, int16_t rim, bool round_tray) {
   s_stage       = stage;
   s_tray        = tray_bounds;
+  /* Against the trays these were tuned in: 188 x 108, and 140 across. */
+  s_scale_pct   = round_tray ? tray_bounds.size.w * 100 / 140
+                : (tray_bounds.size.w + tray_bounds.size.h) * 100 / (188 + 108);
+  if (s_scale_pct > 100) s_scale_pct = 100;
   s_rim         = rim;
   s_round       = round_tray;
   s_time_dice[0] = hour;

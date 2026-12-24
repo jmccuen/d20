@@ -22,6 +22,7 @@
 
 #include "journey.h"
 #include "paint.h"
+#include "platform.h"
 #include "text.h"
 #include "theme.h"
 
@@ -33,23 +34,41 @@
 #define STRIDE_PX          5
 #define WALK_MIN_PX        4   /* shortest walk worth animating */
 
-/* Sprite sizes from tools/gen_icons.py. */
-#define CAMP_W            34
-#define CAMP_H            44
-#define CAMP_SMOKE_Y      11   /* centre of the smoke plume's head, from the top */
-#define CAMP_EMBERS_Y     31   /* the sprite from here down is the fire without its smoke */
-#define FIRE_W            44
-#define FIRE_H            46
 #define FIRE_STATES        5   /* one flame per 20% of battery */
 #define WALKER_W          34   /* the widest adventurer frame */
 
-/* Centre of each flame's body, from the top of the frame, where the
- * battery number goes (the flame shrinks as the battery drops). */
+/* Sprite sizes from tools/gen_icons.py, and what goes with them:
+ *   CAMP_SMOKE_Y   centre of the smoke plume's head, from the top
+ *   CAMP_EMBERS_Y  the sprite from here down is the fire without its smoke
+ *   s_fire_core_y  centre of each flame's body, from the top of the frame,
+ *                  where the battery number goes (the flame shrinks as the
+ *                  battery drops)
+ *   GLOW_*         firelight radius: at an empty battery, and what a full
+ *                  one adds
+ *   NUMBER_SIZE    the numbers written in the smoke and the flame */
+#if SMALL_SCREEN
+#define FIRE_W            33
+#define FIRE_H            35
+static const int8_t s_fire_core_y[FIRE_STATES] = { 24, 22, 21, 20, 18 };
+#define GLOW_MIN          12
+#define GLOW_SPAN         14
+#define GLOW_RISE         15
+#define NUMBER_SIZE       TEXT_14
+#define RES_FIRE          RESOURCE_ID_IMAGE_BONFIRE_SM
+#else
+#define CAMP_W            34
+#define CAMP_H            44
+#define CAMP_SMOKE_Y      11
+#define CAMP_EMBERS_Y     31
+#define FIRE_W            44
+#define FIRE_H            46
 static const int8_t s_fire_core_y[FIRE_STATES] = { 32, 30, 28, 26, 24 };
-
-/* Firelight radius: at an empty battery, and what a full one adds. */
 #define GLOW_MIN          16
 #define GLOW_SPAN         19
+#define GLOW_RISE         20
+#define NUMBER_SIZE       TEXT_18
+#define RES_FIRE          RESOURCE_ID_IMAGE_BONFIRE
+#endif
 
 /* Flag banner. */
 #define FLAG_H            17
@@ -143,7 +162,7 @@ static GRect fire_rect(const JourneyGeom *g) {
 }
 
 static GPoint glow_centre(const JourneyGeom *g) {
-  return GPoint(g->fire.x, g->fire.y - 20);
+  return GPoint(g->fire.x, g->fire.y - GLOW_RISE);
 }
 
 /* The firelight at its widest. */
@@ -153,9 +172,11 @@ static GRect glow_rect(const JourneyGeom *g) {
   return rect_clip(GRect(c.x - r, c.y - r, 2 * r + 1, 2 * r + 1), g->glow_clip);
 }
 
+#if HAS_FIRST_CAMP
 static GRect camp_rect(const JourneyGeom *g) {
   return rect_grow(GRect(g->camp.x - CAMP_W / 2, g->camp.y - CAMP_H, CAMP_W, CAMP_H), 2);
 }
+#endif
 
 /* Where the flag's pole meets the ground. */
 static GPoint flag_foot(const JourneyGeom *g) {
@@ -194,7 +215,9 @@ static int32_t sleep_hours(int32_t seconds) {
 
 /* Nothing of the first camp or the trail shows in the compact scene. */
 static void mark_camp(void) {
+#if HAS_FIRST_CAMP
   if (!s_j.g.compact) mark(camp_rect(&s_j.g));
+#endif
 }
 
 /* --- Slide animation ---------------------------------------------------- */
@@ -287,11 +310,13 @@ void journey_init(int32_t step_goal) {
 
   s_who = -1;
   journey_set_adventurer(0);
+#if HAS_FIRST_CAMP
   s_camp    = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_CAMPFIRE);
   s_camp_embers = s_camp
     ? gbitmap_create_as_sub_bitmap(s_camp, GRect(0, CAMP_EMBERS_Y, CAMP_W, CAMP_H - CAMP_EMBERS_Y))
     : NULL;
-  s_fire_sheet = gbitmap_create_with_resource(RESOURCE_ID_IMAGE_BONFIRE);
+#endif
+  s_fire_sheet = gbitmap_create_with_resource(RES_FIRE);
   for (int i = 0; i < FIRE_STATES; i++) {
     s_fire[i] = s_fire_sheet
       ? gbitmap_create_as_sub_bitmap(s_fire_sheet, GRect(i * FIRE_W, 0, FIRE_W, FIRE_H))
@@ -537,13 +562,14 @@ void journey_draw(GContext *ctx, GRect clip) {
     draw_bottom_centred(ctx, s_fire[st], g->fire.x, g->fire.y);
     char pct[6];
     snprintf(pct, sizeof(pct), "%d", s_j.battery);
-    text_draw(ctx, pct, TEXT_18,
+    text_draw(ctx, pct, NUMBER_SIZE,
               GPoint(g->fire.x, g->fire.y - FIRE_H + s_fire_core_y[st]), TEXT_CENTRE,
               st == 0 ? GColorWhite : GColorBlack);
   }
 
   if (g->compact) return;
 
+#if HAS_FIRST_CAMP
   /* The burnt-out campfire, last night's sleep (whole hours) in its
    * smoke: fixed black on the fixed grey plume. */
   if (rect_touches(camp_rect(g), clip)) {
@@ -555,13 +581,14 @@ void journey_draw(GContext *ctx, GRect clip) {
       } else {
         snprintf(buf, sizeof(buf), "%ldh", (long)sleep_hours(s_j.sleep_secs));
       }
-      text_draw(ctx, buf, strlen(buf) > 2 ? TEXT_14 : TEXT_18,
+      text_draw(ctx, buf, strlen(buf) > 2 ? TEXT_14 : NUMBER_SIZE,
                 GPoint(g->camp.x, g->camp.y - CAMP_H + CAMP_SMOKE_Y), TEXT_CENTRE,
                 GColorBlack);
     } else {
       draw_bottom_centred(ctx, s_camp_embers, g->camp.x, g->camp.y);
     }
   }
+#endif
 
   /* Adventurer on the trail: walk frames while sliding (advanced by
    * distance so the feet match the ground), idle otherwise. */

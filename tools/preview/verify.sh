@@ -24,13 +24,16 @@ events="${2:-160}"
 build="$here/build/$platform"
 mkdir -p "$build"
 
-python "$here/gen_res.py" "$root" "$build"
+python "$here/gen_res.py" "$root" "$build" "$platform"
 
 CC="${CC:-python -m ziglang cc}"
 srcs=$(ls "$root"/src/c/*.c | grep -v '/main\.c$')
 case "$platform" in
-  gabbro) plat="-DPBL_ROUND -DPBL_DISPLAY_WIDTH=260 -DPBL_DISPLAY_HEIGHT=260" ;;
-  *)      plat="" ;;
+  gabbro) plat="-DPBL_PLATFORM_GABBRO -DPBL_ROUND -DPBL_DISPLAY_WIDTH=260 -DPBL_DISPLAY_HEIGHT=260" ;;
+  basalt) plat="-DPBL_PLATFORM_BASALT -DPBL_DISPLAY_WIDTH=144 -DPBL_DISPLAY_HEIGHT=168" ;;
+  chalk)  plat="-DPBL_PLATFORM_CHALK -DPBL_ROUND -DPBL_DISPLAY_WIDTH=180 -DPBL_DISPLAY_HEIGHT=180" ;;
+  emery)  plat="-DPBL_PLATFORM_EMERY" ;;
+  *)      echo "unknown platform: $platform" >&2; exit 1 ;;
 esac
 for mode in partial full; do
   full=0; [ "$mode" = full ] && full=1

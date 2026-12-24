@@ -12,6 +12,7 @@
  */
 
 #include "settings.h"
+#include "platform.h"
 #include "theme.h"
 #include <stddef.h>
 #include <stdlib.h>
@@ -42,7 +43,7 @@ static void set_defaults(Settings *s) {
   s->flick_d20 = true;
   s->adventurer = ADVENTURER_MAGE;
   s->roll_when_low = false;
-  s->heart_rate = HEART_RATE_MINUTE;
+  s->heart_rate = HAS_HEART ? HEART_RATE_MINUTE : HEART_RATE_HIDDEN;
   s->hide_weather = false;
   s->hide_sleep = false;
 }
@@ -59,6 +60,8 @@ static void clamp(Settings *s) {
   if (s->step_goal > 100000)             s->step_goal = 100000;
   if (s->auto_roll > AUTO_ROLL_MINUTE)   s->auto_roll = AUTO_ROLL_NEVER;
   if (s->heart_rate > HEART_RATE_HIDDEN) s->heart_rate = HEART_RATE_MINUTE;
+  /* No sensor: whatever was sent, nothing asks for heart rate. */
+  if (!HAS_HEART) s->heart_rate = HEART_RATE_HIDDEN;
 }
 
 void settings_load(void) {

@@ -11,10 +11,12 @@ extern unsigned long g_now_ms;
 extern time_t g_time;
 
 /* Rows the timeline quick view leaves showing (PebbleOS: 59 rows off the
- * bottom of a rectangular screen at the large text size, everything
- * below 112/180 of a round one). */
+ * bottom of a rectangular screen at the large text size, 51 on the
+ * Time's, everything below 112/180 of a round one). */
 #ifdef PBL_ROUND
 #define QUICK_VIEW_Y (PBL_DISPLAY_HEIGHT * 112 / 180)
+#elif PBL_DISPLAY_HEIGHT < 200
+#define QUICK_VIEW_Y (PBL_DISPLAY_HEIGHT - 51)
 #else
 #define QUICK_VIEW_Y (PBL_DISPLAY_HEIGHT - 59)
 #endif
@@ -448,6 +450,29 @@ int main(int argc, char **argv) {
     for (int i = 0; i < 14; i++) mock_anim_step(33);
     frame("quick_view_d20");
     quick_view_slab();
+    face_on_unobstructed(PBL_DISPLAY_HEIGHT);
+    settle(); mock_fire_timers(); settle();
+    /* The widest and the narrowest of everything: the goal reached and a
+     * long label on the flag, then the first steps of a day on a nearly
+     * flat battery. */
+    { uint32_t ku[] = { MESSAGE_KEY_DISTANCE_UNIT }; const char *km[] = { "1" }, *steps[] = { "0" };
+      face_on_settings(mock_dict(1, ku, km));
+      g_steps = 12400; g_dist = 9300; g_hr = 188;
+      face_on_battery((BatteryChargeState){ .charge_percent = 100 });
+      face_on_weather(-12, 4, 0);
+      face_on_health(HealthEventHeartRateUpdate);
+      set_time(12, 59); face_on_tick(&g_tm, MINUTE_UNIT); settle();
+      frame("goal_reached");
+      face_on_settings(mock_dict(1, ku, steps));
+      g_steps = 40; g_dist = 30;
+      face_on_battery((BatteryChargeState){ .charge_percent = 7 });
+      face_on_weather(4, 3, 0);
+      set_time(7, 2); face_on_tick(&g_tm, MINUTE_UNIT); settle();
+      frame("first_steps");
+      g_activities = HealthActivitySleep;
+      set_time(23, 41); face_on_tick(&g_tm, MINUTE_UNIT); settle();
+      frame("asleep");
+      g_activities = 0; }
   } else if (!strcmp(mode, "throw24")) {
     hour_mode("2"); set_time(22, 47); face_on_tick(&g_tm, MINUTE_UNIT | HOUR_UNIT); settle();
     tap();

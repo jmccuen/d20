@@ -23,18 +23,21 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(cd "$here/../.." && pwd)"
 scenario="${1:-static}"
-platform="${2:-emery}"    # emery (200x228) or gabbro (260x260 round)
+platform="${2:-emery}"    # emery (200x228), gabbro (260x260 round), basalt (144x168), chalk (180x180 round)
 build="$here/build/$platform"
 mkdir -p "$build"
 
-python "$here/gen_res.py" "$root" "$build"
+python "$here/gen_res.py" "$root" "$build" "$platform"
 
 CC="${CC:-python -m ziglang cc}"
 # main.c is replaced by preview.c's driver.
 srcs=$(ls "$root"/src/c/*.c | grep -v '/main\.c$')
 case "$platform" in
-  gabbro) plat="-DPBL_ROUND -DPBL_DISPLAY_WIDTH=260 -DPBL_DISPLAY_HEIGHT=260" ;;
-  *)      plat="" ;;
+  gabbro) plat="-DPBL_PLATFORM_GABBRO -DPBL_ROUND -DPBL_DISPLAY_WIDTH=260 -DPBL_DISPLAY_HEIGHT=260" ;;
+  basalt) plat="-DPBL_PLATFORM_BASALT -DPBL_DISPLAY_WIDTH=144 -DPBL_DISPLAY_HEIGHT=168" ;;
+  chalk)  plat="-DPBL_PLATFORM_CHALK -DPBL_ROUND -DPBL_DISPLAY_WIDTH=180 -DPBL_DISPLAY_HEIGHT=180" ;;
+  emery)  plat="-DPBL_PLATFORM_EMERY" ;;
+  *)      echo "unknown platform: $platform" >&2; exit 1 ;;
 esac
 $CC $plat ${CFLAGS:-} -std=c11 -O1 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function \
   -Wno-missing-field-initializers \

@@ -17,6 +17,13 @@ Writes into resources/:
   scene/<class>_*.png                the adventurers (mage, fighter, ranger,
                                      rogue, cleric, bard), scaled 2x from
                                      resources/<class>/ (nearest neighbour)
+  small/sky.png, small/bonfire.png   the same sky and fire at three quarters
+                                     of the size, for the Time and Time
+                                     Round: 35x23 and 33x35 a frame. Drawn
+                                     small from the shapes, not shrunk, so
+                                     the outlines stay 1 px
+  small/top_banner.png               144x20: the hand-drawn banner of
+                                     parchment/ with its middle cut out
 
 Icons are rasterised from simple shapes: a pixel is inside or outside,
 inside pixels touching the outside get the outline colour. Every colour
@@ -48,11 +55,34 @@ BLUE, LBLUE = rgb(0x0055FF), rgb(0x55AAFF)
 BROWN, DBROWN = rgb(0xAA5500), rgb(0x550000)
 
 
+# Every shape below is written at the size the Time 2 and Round 2 show it.
+# Z draws them at another: the small set is the same shapes at SMALL.
+Z = 1.0
+SMALL = 0.75
+
+
+def zi(v):
+    """A length in the drawing, in pixels of the image."""
+    return int(v * Z + 0.5)
+
+
+def canvas(w, h):
+    return Image.new("RGBA", (zi(w), zi(h)), CLEAR)
+
+
+def put(im, x, y, c, dx=0, dy=0):
+    """One pixel, (dx, dy) image pixels from the drawing's (x, y)."""
+    x, y = int(x * Z) + dx, int(y * Z) + dy
+    if 0 <= x < im.width and 0 <= y < im.height:
+        im.putpixel((x, y), c)
+
+
 def raster(w, h, inside, fill, outline=K, shade=None):
     """inside(x, y) -> bool on pixel centres. shade(x, y) -> colour or
     None overrides the fill for interior pixels."""
-    im = Image.new("RGBA", (w, h), CLEAR)
-    mask = [[inside(x + 0.5, y + 0.5) for x in range(w)] for y in range(h)]
+    im = canvas(w, h)
+    w, h = im.size
+    mask = [[inside((x + 0.5) / Z, (y + 0.5) / Z) for x in range(w)] for y in range(h)]
     for y in range(h):
         for x in range(w):
             if not mask[y][x]:
@@ -60,7 +90,8 @@ def raster(w, h, inside, fill, outline=K, shade=None):
             edge = any(
                 not (0 <= x + dx < w and 0 <= y + dy < h and mask[y + dy][x + dx])
                 for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
-            c = outline if edge else (shade(x, y) if shade else None) or fill
+            at = (x, y) if Z == 1 else ((x + 0.5) / Z - 0.5, (y + 0.5) / Z - 0.5)
+            c = outline if edge else (shade(*at) if shade else None) or fill
             im.putpixel((x, y), c)
     return im
 
@@ -128,13 +159,13 @@ def big_cloud(fill=W, shadow=LGRAY, ox=0, oy=0, sx=1.0):
 
 def big_sun(cx, cy, r, rays=True):
     cx, cy, r = cx * SKY_S, cy * SKY_S, r * SKY_S
-    im = Image.new("RGBA", (SKY_W, SKY_H), CLEAR)
+    im = canvas(SKY_W, SKY_H)
     if rays:
         for k in range(12):
             a = k * math.pi / 6
-            for t in range(int(r + 2), int(r + 5)):
-                x, y = cx + math.cos(a) * t, cy + math.sin(a) * t
-                if 0 <= x < SKY_W and 0 <= y < SKY_H:
+            for t in range(int((r + 2) * Z), int((r + 5) * Z)):
+                x, y = cx * Z + math.cos(a) * t, cy * Z + math.sin(a) * t
+                if 0 <= x < im.width and 0 <= y < im.height:
                     im.putpixel((int(x), int(y)), ORA)
     im.alpha_composite(raster(SKY_W, SKY_H,
         lambda x, y: (x - cx) ** 2 + (y - cy) ** 2 <= r * r, YEL, outline=DORA))
@@ -142,10 +173,6 @@ def big_sun(cx, cy, r, rays=True):
 
 
 def sky_frames():
-    def put(f, x, y, c):
-        if 0 <= x < SKY_W and 0 <= y < SKY_H:
-            f.putpixel((x, y), c)
-
     frames = []
     f = big_sun(17, 14, 9)                                  # clear: big sun,
     f.alpha_composite(big_cloud(oy=4, ox=7, sx=0.78))       # small wisp
@@ -158,27 +185,27 @@ def sky_frames():
     frames.append(f)
     f = big_cloud(oy=-1)                                    # rain
     for x, y in ((9, 24), (17, 26), (25, 24), (33, 26), (40, 24)):
-        for d in range(4):
-            put(f, x - d // 2, y + d, BLUE)
-            put(f, x - d // 2 + 1, y + d, LBLUE)
+        for d in range(zi(4)):
+            put(f, x, y, BLUE, -(d // 2), d)
+            put(f, x, y, LBLUE, 1 - d // 2, d)
     frames.append(f)
     f = big_cloud(oy=-1)                                    # snow
     for x, y in ((10, 26), (20, 27), (30, 26), (39, 27)):
         for d in range(-2, 3):
-            for px, py in ((x + d, y), (x, y + d)):
-                put(f, px, py, BLUE if abs(d) == 2 else LBLUE)
+            for dx, dy in ((d, 0), (0, d)):
+                put(f, x, y, BLUE if abs(d) == 2 else LBLUE, dx, dy)
     frames.append(f)
     f = big_cloud(fill=LGRAY, shadow=DGRAY, oy=-1)          # storm
     bolt = [(24, 22), (23, 23), (22, 24), (21, 25), (22, 25), (23, 25), (24, 25),
             (23, 26), (22, 27), (21, 28), (20, 29)]
     for x, y in bolt:
         for dx in (0, 1):
-            put(f, x + dx, y, YEL)
-        put(f, x - 1, y, DORA)
+            put(f, x, y, YEL, dx)
+        put(f, x, y, DORA, -1)
     frames.append(f)
-    sheet = Image.new("RGBA", (SKY_W * len(frames), SKY_H), CLEAR)
+    sheet = Image.new("RGBA", (zi(SKY_W) * len(frames), zi(SKY_H)), CLEAR)
     for i, fr in enumerate(frames):
-        sheet.alpha_composite(fr, (SKY_W * i, 0))
+        sheet.alpha_composite(fr, (zi(SKY_W) * i, 0))
     return sheet
 
 
@@ -206,7 +233,7 @@ def flame_mask(tip, base, half_w, cx, lean=2.0):
 
 def layered_flame(w, h, tip, base, half_w, layers, cx, lean=2.0):
     """layers: (tip shift, half-width scale, fill, edge), outermost first."""
-    im = Image.new("RGBA", (w, h), CLEAR)
+    im = canvas(w, h)
     fh = base - tip
     for shift, scale, fill, edge in layers:
         m = flame_mask(tip + fh * shift, base - fh * shift * 0.12,
@@ -238,7 +265,7 @@ def camp_log(w, h, x0, y0, x1, y1, fill, grain):
         px, py = x0 + vx * t, y0 + vy * t
         return (x - px) ** 2 + (y - py) ** 2 <= 2.6 ** 2
     return raster(w, h, inside, fill,
-                  shade=lambda x, y: grain if (x + 2 * y) % 5 == 0 else None)
+                  shade=lambda x, y: grain if (int(x) + 2 * int(y)) % 5 == 0 else None)
 
 
 def camp_stones(f, w, h, xs, cy):
@@ -249,9 +276,9 @@ def camp_stones(f, w, h, xs, cy):
 
 
 def bonfires():
-    sheet = Image.new("RGBA", (BW * len(BONFIRES), BH), CLEAR)
+    sheet = Image.new("RGBA", (zi(BW) * len(BONFIRES), zi(BH)), CLEAR)
     for i, (tip, hw, layers) in enumerate(BONFIRES):
-        f = Image.new("RGBA", (BW, BH), CLEAR)
+        f = canvas(BW, BH)
         if i >= 3:                                   # side tongues on a big fire
             tongues = [(0, 1, DORA, DRED), (0.25, .6, ORA, ORA)]
             f.alpha_composite(layered_flame(BW, BH, tip + 12, 38, 8, tongues, 10.5, lean=-2))
@@ -260,7 +287,7 @@ def bonfires():
         f.alpha_composite(camp_log(BW, BH, 6, 43, 38, 36, BROWN, DBROWN))
         f.alpha_composite(camp_log(BW, BH, 6, 36, 38, 43, BROWN, DBROWN))
         camp_stones(f, BW, BH, (3, 11, 19, 27, 35), 43)
-        sheet.alpha_composite(f, (BW * i, 0))
+        sheet.alpha_composite(f, (zi(BW) * i, 0))
     return sheet
 
 
@@ -274,7 +301,7 @@ SMOKE_Y = 11             # centre of the plume's head (CAMP_SMOKE_Y in journey.c
 
 
 def campfire():
-    f = Image.new("RGBA", (CW, CH), CLEAR)
+    f = canvas(CW, CH)
     # The plume: a billowing head, leaning right, tapering to the logs.
     blobs = [(13, 12, 8.5), (21, 10, 8.5), (26, 14, 4.5), (9, 15, 4.5),
              (19, 20, 5), (16, 25, 3.6), (18, 29, 2.6), (17, 32, 1.8)]
@@ -282,13 +309,26 @@ def campfire():
         lambda x, y: any((x - cx) ** 2 + (y - cy) ** 2 <= r * r for cx, cy, r in blobs),
         LGRAY, outline=DGRAY))
     for x, y in ((29, 6), (31, 9), (5, 8), (27, 21), (11, 24)):   # stray wisps
-        f.putpixel((x, y), DGRAY)
+        put(f, x, y, DGRAY)
     f.alpha_composite(camp_log(CW, CH, 5, 41, 29, 34, DBROWN, ASH))   # burnt logs
     f.alpha_composite(camp_log(CW, CH, 5, 34, 29, 41, DBROWN, ASH))
     for x, y in ((15, 37), (18, 38), (16, 36)):                       # last embers
-        f.putpixel((x, y), DORA)
+        put(f, x, y, DORA)
     camp_stones(f, CW, CH, (2, 10, 18, 26), 41)
     return f
+
+
+def small_banner(w=144, h=20):
+    """The four corners of the hand-drawn banner, moved together."""
+    src = Image.open(os.path.join(RES, "parchment/top_banner.png")).convert("RGBA")
+    left, top = 50, 10
+    right, bottom = src.width - (w - left), src.height - (h - top)
+    out = Image.new("RGBA", (w, h), CLEAR)
+    out.alpha_composite(src.crop((0, 0, left, top)), (0, 0))
+    out.alpha_composite(src.crop((right, 0, src.width, top)), (left, 0))
+    out.alpha_composite(src.crop((0, bottom, left, src.height)), (0, top))
+    out.alpha_composite(src.crop((right, bottom, src.width, src.height)), (left, top))
+    return out
 
 
 def scale2(src, dst):
@@ -306,10 +346,15 @@ def save(im, rel):
 
 
 def main():
+    global Z
     save(heart_lg(), "scene/heart_lg.png")
-    save(sky_frames(), "scene/sky.png")
     save(campfire(), "scene/campfire.png")
-    save(bonfires(), "scene/bonfire.png")
+    for folder, z in (("scene", 1.0), ("small", SMALL)):
+        Z = z
+        save(sky_frames(), f"{folder}/sky.png")
+        save(bonfires(), f"{folder}/bonfire.png")
+    Z = 1.0
+    save(small_banner(), "small/top_banner.png")
     # The adventurers: the hand-drawn mage and the classes drafted from it
     # by gen_adventurers.py, all doubled.
     for who in ("mage", "fighter", "ranger", "rogue", "cleric", "bard"):

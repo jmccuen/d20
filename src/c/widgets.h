@@ -29,9 +29,10 @@ void widgets_deinit(void);
  * Call after theme_set() and whenever settings change. */
 void widgets_apply_theme(uint8_t familiar);
 
-/* Rectangular: quill + date + familiar across the banner.
- * Round: the date on a pill filling `bounds` (familiar drawn separately).
- * The date is "Day 147 · Wed 27 May", a size down if it does not fit. */
+/* Rectangular: quill + date + familiar across the banner (no quill on
+ * the Time). Round: the date on a pill filling `bounds` (familiar drawn
+ * separately). The date is "Day 147 · Wed 27 May", a size down if it does
+ * not fit; on a small screen, "Wed 27 May". */
 void widgets_draw_ribbon(GContext *ctx, GRect bounds, int16_t day_of_year,
                          const char *weekday, const char *date_str,
                          bool bluetooth);
@@ -41,7 +42,8 @@ void widgets_draw_ribbon(GContext *ctx, GRect bounds, int16_t day_of_year,
 void widgets_draw_familiar(GContext *ctx, GPoint c, bool bluetooth, bool on_page);
 
 /* The scene objects. Each carries its own number:
- *   heart   — heart centred on c, BPM written inside in white
+ *   heart   — heart centred on c, BPM written inside in white (only on
+ *             a watch with a heart rate sensor: platform.h)
  *   weather — a cloud dressed for the weather centred on c, the
  *             temperature written on the cloud */
 void widgets_draw_heart(GContext *ctx, GPoint c, const char *bpm);

@@ -17,15 +17,33 @@
 
 #include "widgets.h"
 #include "paint.h"
+#include "platform.h"
 #include "settings.h"
 #include "text.h"
 #include "theme.h"
 
 #define MAX_PALETTE 16
 
-/* Sprite sizes from tools/gen_icons.py. */
+/* Sprite sizes from tools/gen_icons.py, and where the temperature is
+ * written on the cloud: centred on the whole cloud as the eye reads it,
+ * puffs included, not on the flat lower body (measured on a watch,
+ * body-centred digits look low and touch the shadow line). The clear
+ * sky's wisp sits lower and to the right. */
+#if SMALL_SCREEN
+#define SKY_W      35
+#define SKY_H      23
+#define SKY_TEXT_Y 10
+#define SKY_CLEAR  GPoint(5, 12)
+#define SKY_SIZE   TEXT_14
+#define RES_SKY    RESOURCE_ID_IMAGE_SKY_SM
+#else
 #define SKY_W      47
 #define SKY_H      30
+#define SKY_TEXT_Y 13
+#define SKY_CLEAR  GPoint(6, 16)
+#define SKY_SIZE   TEXT_18
+#define RES_SKY    RESOURCE_ID_IMAGE_SKY
+#endif
 #define HEART_W    34
 #define HEART_H    30
 #define FAMILIAR_W 14
@@ -119,17 +137,25 @@ static void free_strip(GBitmap **sheet, GBitmap **frames, int n) {
 
 void widgets_init(void) {
 #if !defined(PBL_ROUND)
+#if SMALL_SCREEN
+  /* The same banner with its middle cut out, and no room on it for the
+   * quill. */
+  s_banner = load(RESOURCE_ID_IMAGE_TOP_BANNER_SM, "banner");
+#else
   s_banner = load(RESOURCE_ID_IMAGE_TOP_BANNER, "banner");
+  s_feather = load(RESOURCE_ID_IMAGE_FEATHER, "feather");
+#endif
   if (s_banner) {
     s_banner_n = palette_size(s_banner);
     GColor *pal = gbitmap_get_palette(s_banner);
     if (!pal) s_banner_n = 0;
     for (int i = 0; i < s_banner_n; i++) s_banner_orig[i] = pal[i];
   }
-  s_feather = load(RESOURCE_ID_IMAGE_FEATHER, "feather");
 #endif
+#if HAS_HEART
   s_heart = load(RESOURCE_ID_IMAGE_HEART_LG, "heart");
-  load_strip(RESOURCE_ID_IMAGE_SKY, &s_weather_sheet, s_weather,
+#endif
+  load_strip(RES_SKY, &s_weather_sheet, s_weather,
              WEATHER_COUNT, SKY_W, SKY_H);
 }
 
@@ -179,9 +205,9 @@ void widgets_draw_familiar(GContext *ctx, GPoint c, bool bt, bool on_page) {
 
 void widgets_draw_ribbon(GContext *ctx, GRect b, int16_t doy, const char *wday,
                          const char *date, bool bt) {
-  /* "Day 147 · Wed 27 May", a size down if the big one does not fit. */
   char buf[32];
-  snprintf(buf, sizeof(buf), "Day %d \xC2\xB7 %s %s", doy, wday, date);
+  int day_len = snprintf(buf, sizeof(buf), "Day %d \xC2\xB7 ", doy);
+  snprintf(buf + day_len, sizeof(buf) - day_len, "%s %s", wday, date);
 #if defined(PBL_ROUND)
   /* No banner art on round: a pill that fits the top of the circle. The
    * familiar sits beside the dice instead. */
@@ -195,15 +221,25 @@ void widgets_draw_ribbon(GContext *ctx, GRect b, int16_t doy, const char *wday,
   /* Quill on the left end of the banner, familiar on the right, the date
    * centred between them. */
   if (s_banner) draw_bitmap_at(ctx, s_banner, b.origin);
+#if SMALL_SCREEN
+  widgets_draw_familiar(ctx, GPoint(b.origin.x + b.size.w - 19, b.origin.y + 12), bt, false);
+  int16_t left = b.origin.x + 11, right = b.origin.x + b.size.w - 28;
+  GPoint mid = GPoint((left + right) / 2, b.origin.y + 11);
+#else
   if (s_feather) draw_bitmap_at(ctx, s_feather, GPoint(b.origin.x + 12, b.origin.y + 6));
   widgets_draw_familiar(ctx, GPoint(b.origin.x + b.size.w - 22, b.origin.y + 15), bt, false);
   int16_t left = b.origin.x + 33, right = b.origin.x + b.size.w - 31;
-  int16_t avail = right - left;
   GPoint mid = GPoint((left + right) / 2, b.origin.y + b.size.h / 2);
+#endif
+  int16_t avail = right - left;
   GColor ink = theme_color(THEME_BANNER_INK);
 #endif
-  TextSize size = text_width(buf, TEXT_18) <= avail ? TEXT_18 : TEXT_14;
-  text_draw(ctx, buf, size, mid, TEXT_CENTRE, ink);
+  /* "Day 147 · Wed 27 May", a size down if the big one does not fit. A
+   * small screen has "Wed 27 May": the whole of it would fit there on
+   * some days and not on others. */
+  const char *text = SMALL_SCREEN ? buf + day_len : buf;
+  TextSize size = text_width(text, TEXT_18) <= avail ? TEXT_18 : TEXT_14;
+  text_draw(ctx, text, size, mid, TEXT_CENTRE, ink);
 }
 
 /* --- Scene objects ---------------------------------------------------- */
@@ -213,6 +249,7 @@ static void draw_centred(GContext *ctx, GBitmap *bmp, GPoint c) {
   draw_bitmap_at(ctx, bmp, GPoint(c.x - sz.w / 2, c.y - sz.h / 2));
 }
 
+#if HAS_HEART
 void widgets_draw_heart(GContext *ctx, GPoint c, const char *bpm) {
   draw_centred(ctx, s_heart, c);
   /* Written in the upper body of the heart, where it is widest. Fixed
@@ -220,6 +257,7 @@ void widgets_draw_heart(GContext *ctx, GPoint c, const char *bpm) {
   text_draw(ctx, bpm, strlen(bpm) > 2 ? TEXT_14 : TEXT_18,
             GPoint(c.x, c.y - 3), TEXT_CENTRE, GColorWhite);
 }
+#endif
 
 static GRect centred_rect(GPoint c, int16_t w, int16_t h, int16_t margin) {
   return rect_grow(GRect(c.x - w / 2, c.y - h / 2, w, h), margin);
@@ -242,12 +280,11 @@ GRect widgets_weather_bounds(GPoint c) {
 void widgets_draw_weather(GContext *ctx, GPoint c, uint8_t icon, const char *temp) {
   if (icon >= WEATHER_COUNT) icon = WEATHER_CLOUDY;
   draw_centred(ctx, s_weather[icon], c);
-  /* Centred on the whole cloud as the eye reads it, puffs included
-   * (rows ~1..22 of the frame, so row 13), not on the flat lower body:
-   * measured on a watch, body-centred digits look low and touch the
-   * shadow line. The clear sky's wisp sits 3 px lower and 6 px right.
-   * Fixed black on the fixed white / grey cloud art. */
-  GPoint t = GPoint(c.x, c.y - SKY_H / 2 + 13);
-  if (icon == WEATHER_CLEAR) t = GPoint(c.x + 6, c.y - SKY_H / 2 + 16);
-  text_draw(ctx, temp, TEXT_18, t, TEXT_CENTRE, GColorBlack);
+  /* Fixed black on the fixed white / grey cloud art. */
+  GPoint t = GPoint(c.x, c.y - SKY_H / 2 + SKY_TEXT_Y);
+  if (icon == WEATHER_CLEAR) {
+    GPoint at = SKY_CLEAR;
+    t = GPoint(c.x + at.x, c.y - SKY_H / 2 + at.y);
+  }
+  text_draw(ctx, temp, SKY_SIZE, t, TEXT_CENTRE, GColorBlack);
 }

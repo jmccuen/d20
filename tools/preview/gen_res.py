@@ -1,10 +1,14 @@
 # Builds build/res_ids.h: RESOURCE_ID_* enum + per-resource quantised
 # palettes, mimicking Pebble's "smallest palettised format" conversion.
-# Usage: python gen_res.py <repo root> <out dir>
+# Only the resources package.json gives the platform, as in the SDK: code
+# that names one it does not have fails to compile here too.
+# Usage: python gen_res.py <repo root> <out dir> <platform>
 import json, sys, os
 from PIL import Image
-root, out_dir = sys.argv[1], sys.argv[2]
+root, out_dir, platform = sys.argv[1], sys.argv[2], sys.argv[3]
 d = json.load(open(root + '/package.json', encoding='utf-8'))
+d['pebble']['resources']['media'] = [m for m in d['pebble']['resources']['media']
+                                     if platform in m.get('targetPlatforms', [platform])]
 q = lambda v: min(3, int(v / 85 + 0.5))
 out = ['#pragma once', 'enum {']
 pals = []

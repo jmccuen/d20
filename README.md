@@ -1,6 +1,7 @@
 # Initiative
 
-A D&D / TTRPG watchface for Pebble Time 2 and Pebble Round 2. 
+A D&D / TTRPG watchface for Pebble Time 2 and Pebble Round 2, with a
+smaller layout for the Pebble Time, Time Steel and Time Round.
 
 Available on the [Pebble Appstore](https://apps.repebble.com/initiative_248860c122f54afda37af156).
 
@@ -20,8 +21,12 @@ and a C compiler.
     tools/preview/run.sh              # themes, dice styles, every hour value
     tools/preview/run.sh throw        # a flick, frame by frame
     tools/preview/run.sh static gabbro
+    tools/preview/run.sh layouts basalt   # every state of the scene, Time
     tools/preview/verify.sh           # partial repaint against full repaint, emery
     tools/preview/verify.sh gabbro 400
+
+The watch is `emery` (Time 2), `gabbro` (Round 2), `basalt` (Time, Time
+Steel) or `chalk` (Time Round).
 
 `verify.sh` should end with `0 differ`. The scripts use zig
 (`pip install ziglang`) unless `CC` is set. With gcc, link the maths

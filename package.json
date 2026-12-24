@@ -21,7 +21,9 @@
     "enableMultiJS": true,
     "targetPlatforms": [
       "emery",
-      "gabbro"
+      "gabbro",
+      "basalt",
+      "chalk"
     ],
     "watchapp": {
       "watchface": true
@@ -82,6 +84,14 @@
           "file": "parchment/top_banner.png",
           "targetPlatforms": [
             "emery"
+          ]
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_TOP_BANNER_SM",
+          "file": "small/top_banner.png",
+          "targetPlatforms": [
+            "basalt"
           ]
         },
         {
@@ -215,22 +225,56 @@
         {
           "type": "bitmap",
           "name": "IMAGE_SKY",
-          "file": "scene/sky.png"
+          "file": "scene/sky.png",
+          "targetPlatforms": [
+            "emery",
+            "gabbro"
+          ]
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_SKY_SM",
+          "file": "small/sky.png",
+          "targetPlatforms": [
+            "basalt",
+            "chalk"
+          ]
         },
         {
           "type": "bitmap",
           "name": "IMAGE_HEART_LG",
-          "file": "scene/heart_lg.png"
+          "file": "scene/heart_lg.png",
+          "targetPlatforms": [
+            "emery",
+            "gabbro"
+          ]
         },
         {
           "type": "bitmap",
           "name": "IMAGE_BONFIRE",
-          "file": "scene/bonfire.png"
+          "file": "scene/bonfire.png",
+          "targetPlatforms": [
+            "emery",
+            "gabbro"
+          ]
+        },
+        {
+          "type": "bitmap",
+          "name": "IMAGE_BONFIRE_SM",
+          "file": "small/bonfire.png",
+          "targetPlatforms": [
+            "basalt",
+            "chalk"
+          ]
         },
         {
           "type": "bitmap",
           "name": "IMAGE_CAMPFIRE",
-          "file": "scene/campfire.png"
+          "file": "scene/campfire.png",
+          "targetPlatforms": [
+            "emery",
+            "gabbro"
+          ]
         },
         {
           "type": "bitmap",
