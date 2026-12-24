@@ -87,9 +87,14 @@
 #define FLIGHT_IN_PCT     8
 #define FLIGHT_OUT_PCT   35
 
-/* Planning penalises throws where a die travels less than this, px. */
-#define MIN_TRAVEL_HOUR   110
-#define MIN_TRAVEL_MINUTE 160
+/* A throw where a die travels less than this, px, is not a good one. Set
+ * where a fair share of throws pass: a minute die's path is about 150 px
+ * as often as not, and with the bar above that hardly any throw of three
+ * dice passed, every candidate was simulated, and the throw used was the
+ * least bad of them, short paths included. Lower, the shortest paths
+ * that get used are longer. */
+#define MIN_TRAVEL_HOUR    90
+#define MIN_TRAVEL_MINUTE 110
 /* A die alone in the tray: far enough that it cannot just go out to one
  * wall and come straight back. */
 #define MIN_TRAVEL_ALONE  200
@@ -551,8 +556,10 @@ static void plan(void) {
   s_last_sector = s_sector;
 
   /* The seeds are random, so the first good throw is a random one of
-   * the good throws; and the search, which runs before the first frame
-   * of a flick, usually ends within a few. */
+   * the good throws. The search runs before the first frame: a die alone
+   * nearly always passes at once; three dice take a dozen tries or so
+   * on the rectangular trays and more on the round ones, where about a
+   * third of throws still go through every candidate. */
   int32_t best = INT32_MAX;
   uint32_t best_seed = 0;
   bool found = false;
