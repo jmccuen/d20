@@ -5,7 +5,8 @@
  * simulated and a good one is replayed with its path bent to end at
  * home and its rotation fixed to land on the right face. The dice
  * really travel the tray, bounce off the walls and each other, and come
- * to rest — no pull back at the end.
+ * to rest — no pull back at the end. As drawn, on their bent paths, they
+ * are held apart too: one is not seen to pass through another.
  *
  * Minute and hour changes use tumble.c; physics is only for the throw.
  */

@@ -7,11 +7,12 @@
  *      from home, sliding with damping and rolling friction, bouncing off
  *      the tray walls and each other, until they stop. Use the first
  *      whose dice all travel a good distance and stop near enough to
- *      where they are to land (BEND_MAX_PCT); failing that in CANDIDATES
- *      tries, the nearest of them. The time dice land at home. A die
- *      alone lands wherever its throw ends, so almost any throw will do.
- *      Integer maths and a private RNG make every run of a seed reproduce
- *      exactly.
+ *      where they are to land (BEND_MAX_PCT), and in which no die has to
+ *      be pushed far to keep clear of another (step 3); failing that in
+ *      CANDIDATES tries, the best of the others that needs no such push,
+ *      or the one pushed least. The time dice land at home. A die alone
+ *      lands wherever its throw ends, so almost any throw will do. Integer
+ *      maths and a private RNG make every run of a seed reproduce exactly.
  *
  *   2. Bend the path to the landing. Each die's leftover error (landing
  *      - stop) is blended in along its path in proportion to the distance
@@ -19,7 +20,25 @@
  *      launch and complete when the die stops — exactly on its landing.
  *      No end-of-throw pull back.
  *
- *   3. Roll. Orientation comes from the displayed motion: every step the
+ *   3. Keep apart. The dice that bounce off each other are the simulated
+ *      ones. The ones on the screen are each on a bent path of their own,
+ *      and are drawn larger than they fly as they set off and come home,
+ *      so two that never touch in the simulation can cross on the screen,
+ *      one straight through the other. What is shown is therefore the
+ *      bent position plus a push: whenever two dice would be drawn closer
+ *      than they may come in the simulation, both are moved apart along
+ *      the line between them, each by its share of the path it has left,
+ *      so that a die at rest is not moved at all. A die keeps its push,
+ *      fading as the rest of its path runs out, and lands where it was
+ *      going to. The push changes no faster than a die flies and is never
+ *      longer than the path the die has left, so a die that cannot be
+ *      kept clear (a minute die has no room to go round the hour die at
+ *      rest) is let through and does not jump; the planner passes such
+ *      throws over while it has others. Nothing more is simulated for
+ *      this: the playback that was run once to learn D_end is what shows
+ *      how far the dice get pushed.
+ *
+ *   4. Roll. Orientation comes from the displayed motion: every step the
  *      die turns about the axis perpendicular to its travel by
  *      distance / radius, like a die rolling on a table, plus a twist
  *      about the view axis that fades with speed. That accumulated
@@ -111,6 +130,22 @@
  * of the room it has. */
 #define AIM_PCT  60
 
+/* Dice are not spheres: their centres may come within this share of
+ * their radii together before they touch, percent. The same for the dice
+ * simulated (collide) and for the dice drawn (keep_apart). */
+#define TOUCH_PCT  85
+/* Times over the pairs keep_apart goes: parting one pair can close
+ * another, or put a die against the wall. */
+#define APART_PASSES  3
+/* A throw in which a die has to be pushed further than this off its
+ * path, px, is passed over while there are others to try: that die is
+ * being held on the wrong side of another, most often of the hour die
+ * come to rest, which a minute die has no room to go round. */
+#define PUSH_MAX  16
+/* When no try is used outright, this many of the best that were not good
+ * on paper are played through as well, for one that needs no such push. */
+#define SPARES  2
+
 typedef struct {
   Die     *die;
   int16_t  home_x, home_y;     /* captured at throw time */
@@ -130,6 +165,7 @@ typedef struct {
   /* Playback. */
   int32_t  walked;             /* raw path length so far, Q8 */
   int32_t  shown_x, shown_y;   /* displayed position, Q8 */
+  int32_t  off_x, off_y;       /* of that, the push other dice have given it, Q8 */
   DieMat   roll;               /* D(t) */
   DieMat   start;              /* O_start */
   int16_t  fix_axis[3];
@@ -151,6 +187,7 @@ static int32_t    s_last_move;     /* set by try_seed: last step anything moved 
 static uint32_t   s_rng;
 static uint32_t   s_seed;
 static bool       s_good;          /* set by try_seed: the throw is one to use */
+static int32_t    s_pushed;        /* the furthest any die has been pushed in this playback, Q8 */
 static bool       s_seeded;
 static int8_t     s_sector = -1;        /* slice the first die is launched into */
 static int8_t     s_last_sector = -1;   /* and the one the last throw used */
@@ -321,7 +358,7 @@ static void collide(Body *a, Body *b) {
   int32_t dx = (b->px - a->px) / POS_SCALE;
   int32_t dy = (b->py - a->py) / POS_SCALE;
   /* Dice are not spheres; let them overlap a little before they touch. */
-  int32_t r_sum = (a->fly_r + b->fly_r) * 85 / 100;
+  int32_t r_sum = (a->fly_r + b->fly_r) * TOUCH_PCT / 100;
   int32_t dist_sq = dx * dx + dy * dy;
   if (dist_sq >= r_sum * r_sum) return;
 
@@ -483,6 +520,61 @@ static int32_t try_seed(uint32_t seed) {
   return score;
 }
 
+/* 0..1024: how much of its path a die has behind it. */
+static int32_t path_frac(const Body *b) {
+  if (b->travel <= 0) return 1024;
+  int32_t f = (int32_t)((int64_t)b->walked * 1024 / b->travel);
+  return f > 1024 ? 1024 : f;
+}
+
+/* 0..1024: how far into flight size the die is. */
+static int32_t flight_amount(const Body *b) {
+  if (b->travel <= 0) return 0;
+  int32_t f = (int32_t)((int64_t)b->walked * 1024 / b->travel);   /* 0..1024 */
+  /* A die thrown in from the wall is in flight from its first frame. */
+  int32_t in  = b->from_edge ? 1024 : smooth(f * 100 / FLIGHT_IN_PCT);
+  int32_t out = smooth((1024 - f) * 100 / FLIGHT_OUT_PCT);
+  return in < out ? in : out;
+}
+
+/* The radius a die is drawn at, where it is on its path. */
+static int16_t drawn_radius(const Body *b) {
+  return (int16_t)(b->home_r - ((b->home_r - b->fly_r) * flight_amount(b) + 512) / 1024);
+}
+
+/* Parts any two dice that would be drawn overlapping: (x, y) are where
+ * the dice are about to be shown, Q8, and frac how far along each is. */
+static void keep_apart(int32_t *x, int32_t *y, const int32_t *frac) {
+  for (int pass = 0; pass < APART_PASSES; pass++) {
+    bool moved = false;
+    for (int i = 0; i < s_count; i++) {
+      for (int j = i + 1; j < s_count; j++) {
+        const Body *a = &s_bodies[i], *b = &s_bodies[j];
+        int32_t touch = (drawn_radius(a) + drawn_radius(b)) * POS_SCALE * TOUCH_PCT / 100;
+        int32_t dx = x[j] - x[i], dy = y[j] - y[i];
+        int32_t d = len_q8(dx, dy);
+        if (d >= touch) continue;
+        /* Each gives way by the share of its path it has left: a die that
+         * has come to rest is where it lands, and stays there. */
+        int32_t wa = 1024 - frac[i], wb = 1024 - frac[j];
+        if (wa + wb <= 0) continue;
+        if (d == 0) { dx = 1; dy = 0; d = 1; }
+        int32_t over = touch - d;
+        int32_t ma = (int32_t)((int64_t)over * wa / (wa + wb));
+        int32_t mb = over - ma;
+        x[i] -= (int32_t)((int64_t)dx * ma / d);
+        y[i] -= (int32_t)((int64_t)dy * ma / d);
+        x[j] += (int32_t)((int64_t)dx * mb / d);
+        y[j] += (int32_t)((int64_t)dy * mb / d);
+        clamp_to_tray(a, &x[i], &y[i]);
+        clamp_to_tray(b, &x[j], &y[j]);
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+}
+
 /* Advances the raw sim one step and the bent, rolled playback with it. */
 static void play_step(void) {
   int32_t old_x[MAX_BODIES], old_y[MAX_BODIES];
@@ -491,18 +583,63 @@ static void play_step(void) {
     old_y[i] = s_bodies[i].py;
   }
   sim_step();
+  int32_t x[MAX_BODIES], y[MAX_BODIES], bent_x[MAX_BODIES], bent_y[MAX_BODIES];
+  int32_t was_x[MAX_BODIES], was_y[MAX_BODIES], frac[MAX_BODIES];
   for (int i = 0; i < s_count; i++) {
     Body *b = &s_bodies[i];
+    int32_t was = path_frac(b);
     b->walked += len_q8(b->px - old_x[i], b->py - old_y[i]);
-    int32_t frac = (b->travel > 0)
-                 ? (int32_t)((int64_t)b->walked * 1024 / b->travel) : 1024;
-    if (frac > 1024) frac = 1024;
-    int32_t nx = b->px + (int32_t)((int64_t)(b->land_x * POS_SCALE - b->end_x) * frac / 1024);
-    int32_t ny = b->py + (int32_t)((int64_t)(b->land_y * POS_SCALE - b->end_y) * frac / 1024);
+    frac[i] = path_frac(b);
+    int32_t nx = b->px + (int32_t)((int64_t)(b->land_x * POS_SCALE - b->end_x) * frac[i] / 1024);
+    int32_t ny = b->py + (int32_t)((int64_t)(b->land_y * POS_SCALE - b->end_y) * frac[i] / 1024);
     clamp_to_tray(b, &nx, &ny);
-    int32_t dx = nx - b->shown_x, dy = ny - b->shown_y;
-    b->shown_x = nx;
-    b->shown_y = ny;
+    bent_x[i] = nx;
+    bent_y[i] = ny;
+    /* The push it has had so far fades as its path runs out, and is gone
+     * when it lands. */
+    if (was < 1024) {
+      b->off_x = (int32_t)((int64_t)b->off_x * (1024 - frac[i]) / (1024 - was));
+      b->off_y = (int32_t)((int64_t)b->off_y * (1024 - frac[i]) / (1024 - was));
+    } else {
+      b->off_x = 0;
+      b->off_y = 0;
+    }
+    x[i] = nx + b->off_x;
+    y[i] = ny + b->off_y;
+    clamp_to_tray(b, &x[i], &y[i]);
+    was_x[i] = x[i];
+    was_y[i] = y[i];
+  }
+  keep_apart(x, y, frac);
+  int32_t step_max = SPEED_MAX * s_scale_pct / 100;
+  for (int i = 0; i < s_count; i++) {
+    Body *b = &s_bodies[i];
+    /* A push changes by no more in a step than a die thrown its hardest
+     * moves in one: a die let past another, or one whose push changes
+     * sides, is seen to go and does not jump. */
+    int32_t change = len_q8(x[i] - was_x[i], y[i] - was_y[i]);
+    if (change > step_max) {
+      x[i] = was_x[i] + (int32_t)((int64_t)(x[i] - was_x[i]) * step_max / change);
+      y[i] = was_y[i] + (int32_t)((int64_t)(y[i] - was_y[i]) * step_max / change);
+    }
+    b->off_x = x[i] - bent_x[i];
+    b->off_y = y[i] - bent_y[i];
+    /* And it is never further off its path than the path it has left is
+     * long: the push then runs out no faster than the die moves, and a
+     * die held back to the last is let through and not snapped home. */
+    int32_t push = len_q8(b->off_x, b->off_y);
+    int32_t left = b->travel - b->walked;
+    if (left < 0) left = 0;
+    if (push > s_pushed) s_pushed = push;
+    if (push > left) {
+      b->off_x = (int32_t)((int64_t)b->off_x * left / push);
+      b->off_y = (int32_t)((int64_t)b->off_y * left / push);
+      x[i] = bent_x[i] + b->off_x;
+      y[i] = bent_y[i] + b->off_y;
+    }
+    int32_t dx = x[i] - b->shown_x, dy = y[i] - b->shown_y;
+    b->shown_x = x[i];
+    b->shown_y = y[i];
 
     /* Roll with the displayed motion. Camera space has y up, so travel
      * is (dx, -dy) and the rolling axis is (dy, dx, 0). */
@@ -532,8 +669,11 @@ static void play_reset(void) {
     b->walked = 0;
     b->shown_x = b->px;
     b->shown_y = b->py;
+    b->off_x = 0;
+    b->off_y = 0;
     b->roll = s_identity;
   }
+  s_pushed = 0;
 }
 
 /* Orientation for the current playback state. */
@@ -545,6 +685,17 @@ static void pose_now(Body *b, DieMat *out) {
   dice3d_rotate(b->fix_axis, (int32_t)((int64_t)b->fix_angle * smooth(u) / 1024),
                 &b->start, &fixed);
   dice3d_compose(&b->roll, &fixed, out);
+}
+
+/* Plays the throw try_seed(seed) has just measured from end to end,
+ * unseen: leaves D_end in each die's roll and the furthest push in
+ * s_pushed. */
+static void dry_run(uint32_t seed) {
+  s_seed = seed;
+  s_steps_total = s_last_move + TAIL_STEPS;
+  if (s_steps_total > STEPS) s_steps_total = STEPS;
+  play_reset();
+  for (int k = 0; k < s_steps_total; k++) play_step();
 }
 
 static void plan(void) {
@@ -560,27 +711,58 @@ static void plan(void) {
    * nearly always passes at once; three dice take a dozen tries or so
    * on the rectangular trays and more on the round ones, where about a
    * third of throws still go through every candidate. */
-  int32_t best = INT32_MAX;
-  uint32_t best_seed = 0;
+  int32_t push_max = PUSH_MAX * s_scale_pct / 100 * POS_SCALE;
+  uint32_t spare_seed[SPARES] = { 0 };
+  int32_t spare_score[SPARES] = { 0 };
+  int spares = 0;
+  uint32_t least_seed = 0;       /* of the throws played through, the one pushed least */
+  int32_t least = INT32_MAX;
   bool found = false;
   for (int c = 0; c < CANDIDATES && !found; c++) {
     uint32_t seed = (uint32_t)rand() * 2654435761u + (uint32_t)c;
     int32_t score = try_seed(seed);
-    found = s_good;
-    if (found || score < best) {
-      best = score;
-      best_seed = seed;
+    if (s_good) {
+      /* 2 to 4. Good on paper: played through, which is needed in any
+       * case to learn D_end, and used unless a die has to be pushed far
+       * off its path to keep clear of another. */
+      dry_run(seed);
+      found = s_pushed <= push_max;
+      if (!found && s_pushed < least) {
+        least = s_pushed;
+        least_seed = seed;
+      }
+      continue;
+    }
+    /* Not good on paper: one of the spares, if it is among the best. */
+    int at = spares;
+    while (at > 0 && score < spare_score[at - 1]) at--;
+    if (at >= SPARES) continue;
+    if (spares < SPARES) spares++;
+    for (int k = spares - 1; k > at; k--) {
+      spare_seed[k] = spare_seed[k - 1];
+      spare_score[k] = spare_score[k - 1];
+    }
+    spare_seed[at] = seed;
+    spare_score[at] = score;
+  }
+  /* Nothing used outright: the spares, best first. try_seed leaves the
+   * end, the travel and the landing of the seed it is given. */
+  for (int k = 0; k < spares && !found; k++) {
+    try_seed(spare_seed[k]);
+    dry_run(spare_seed[k]);
+    found = s_pushed <= push_max;
+    if (!found && s_pushed < least) {
+      least = s_pushed;
+      least_seed = spare_seed[k];
     }
   }
-  s_seed = best_seed;
-  if (!found) try_seed(s_seed);   /* leaves end / travel / landing for this seed */
-  s_steps_total = s_last_move + TAIL_STEPS;
-  if (s_steps_total > STEPS) s_steps_total = STEPS;
-
-  /* 2 + 3. Dry-run the playback to learn D_end, then solve for the
-   * correction that lands each die on its face. */
-  play_reset();
-  for (int k = 0; k < s_steps_total; k++) play_step();
+  /* None of them either: the one pushed least, which may have to be
+   * played through again to be the one in hand. */
+  if (!found && s_seed != least_seed) {
+    try_seed(least_seed);
+    dry_run(least_seed);
+  }
+  /* Then solve for the correction that lands each die on its face. */
   for (int i = 0; i < s_count; i++) {
     Body *b = &s_bodies[i];
     DieMat target, roll_t, need;
@@ -598,21 +780,10 @@ static void plan(void) {
 
 /* --- Animation hooks ---------------------------------------------------- */
 
-/* 0..1024: how far into flight size the die is. */
-static int32_t flight_amount(const Body *b) {
-  if (b->travel <= 0) return 0;
-  int32_t f = (int32_t)((int64_t)b->walked * 1024 / b->travel);   /* 0..1024 */
-  /* A die thrown in from the wall is in flight from its first frame. */
-  int32_t in  = b->from_edge ? 1024 : smooth(f * 100 / FLIGHT_IN_PCT);
-  int32_t out = smooth((1024 - f) * 100 / FLIGHT_OUT_PCT);
-  return in < out ? in : out;
-}
-
 static void apply_frame(void) {
   for (int i = 0; i < s_count; i++) {
     Body *b = &s_bodies[i];
-    b->die->radius = (int16_t)(b->home_r
-                   - ((b->home_r - b->fly_r) * flight_amount(b) + 512) / 1024);
+    b->die->radius = drawn_radius(b);
     b->die->center.x = (int16_t)((b->shown_x + POS_SCALE / 2) / POS_SCALE);
     b->die->center.y = (int16_t)((b->shown_y + POS_SCALE / 2) / POS_SCALE);
     pose_now(b, &b->die->orient);
