@@ -79,6 +79,11 @@
         },
         "reason": "Fetches the current weather from Open-Meteo",
         "required": false
+      },
+      {
+        "name": "Calendar",
+        "reason": "Shows your next event on the banner, when it is one of your complications",
+        "required": false
       }
     ],
     "plugin": {
