@@ -29,7 +29,7 @@ the weather comes from Open-Meteo as before.
   Plugins, Complications) that fits it, in place of the day count:
   "84% · Wed 27 May". The temperature and the conditions are passed over
   while the cloud shows them.
-- **Dice.** The pbw carries a plugin, `src/plugin/index.js`, with a
+- **Dice.** The pbw carries a plugin, `plugin.js`, with a
   `roll_dice` action (a d20 unless told otherwise: `count`, `sides`,
   `modifier`) and a `dice/roll` source listing the latest rolls. Index and
   other apps can use both. A plain d20 rolled this way is thrown on the

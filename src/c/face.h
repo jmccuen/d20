@@ -44,7 +44,7 @@ void face_on_weather(int16_t temp_c, int16_t temp_f, int16_t icon, int32_t ttl_m
  * takes it down. `ttl_min` as for the weather. Persisted. */
 void face_on_complication(const char *text, int32_t ttl_min);
 
-/* A D20 rolled on the phone, by the face's own plugin (src/plugin): the
+/* A D20 rolled on the phone, by the face's own plugin (plugin.js): the
  * free D20 is thrown to land on `value` (1..20), as a flick throws it. */
 void face_on_roll(int16_t value);
 

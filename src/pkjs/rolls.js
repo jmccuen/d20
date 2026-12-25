@@ -1,7 +1,7 @@
 /*
  * rolls.js — a D20 rolled by the face's plugin lands on the watch.
  *
- * The plugin (src/plugin/index.js) rolls dice on the phone for whoever
+ * The plugin (plugin.js) rolls dice on the phone for whoever
  * asks: the Index assistant, another watchapp. It cannot reach the watch
  * itself, so the face reads its own plugin's dice/roll source, which is
  * re-read for every subscriber the moment a roll is made. A plain D20,

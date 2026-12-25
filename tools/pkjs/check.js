@@ -3,9 +3,10 @@
  *
  *   node tools/pkjs/check.js
  *
- * Loads src/pkjs/index.js and src/plugin/index.js against a stand-in for
- * the Pebble app: its plugin sources, a location, Open-Meteo, the watch
- * at the other end of AppMessage, and a clock the checks move by hand.
+ * Loads src/pkjs/index.js and the plugin's script, the one package.json
+ * names, against a stand-in for the Pebble app: its plugin sources, a
+ * location, Open-Meteo, the watch at the other end of AppMessage, and a
+ * clock the checks move by hand.
  * Each check starts from a fresh launch. It says nothing of the real
  * app's behaviour, only that this code does what its comments say when
  * the app behaves as documented.
@@ -21,6 +22,8 @@ var root = path.resolve(__dirname, '..', '..');
 var pkjs = path.join(root, 'src', 'pkjs');
 var MIN = 60 * 1000;
 var UUID = require(path.join(root, 'package.json')).pebble.uuid;
+/* The script the pbw will carry: plugin.js unless package.json says otherwise. */
+var PLUGIN_SCRIPT = require(path.join(root, 'package.json')).pebble.plugin.script || 'plugin.js';
 
 /* --- The stand-in ------------------------------------------------------- */
 
@@ -449,7 +452,7 @@ function loadPlugin(storage, random) {
     Date: Date, JSON: JSON, Number: Number, String: String, Array: Array, console: { log: function () {} }
   };
   if (random) context.Math.random = random;
-  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'plugin', 'index.js'), 'utf8'), context);
+  vm.runInNewContext(fs.readFileSync(path.join(root, PLUGIN_SCRIPT), 'utf8'), context);
   /* Started afresh for each request, as the Pebble app does. */
   function ask(handler, request) {
     var answer = null;
@@ -465,7 +468,7 @@ function loadPlugin(storage, random) {
     var fresh = {};
     context.Pebble.registerSourceHandler = function (fn) { fresh.source = fn; };
     context.Pebble.registerActionHandler = function (fn) { fresh.action = fn; };
-    vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'plugin', 'index.js'), 'utf8'), context);
+    vm.runInNewContext(fs.readFileSync(path.join(root, PLUGIN_SCRIPT), 'utf8'), context);
     return fresh;
   }
   return {
@@ -477,7 +480,10 @@ function loadPlugin(storage, random) {
 
 section('the plugin, what it declares', function () {
   var manifest = require(path.join(root, 'package.json')).pebble.plugin;
-  check('its script is in the project', fs.existsSync(path.join(root, manifest.script)), true);
+  check('its script is in the project', fs.existsSync(path.join(root, PLUGIN_SCRIPT)), true);
+  /* CloudPebble takes src/ outside src/pkjs for C sources, and leaves a
+   * script there out of the build. */
+  check('and not under src/, where CloudPebble would leave it out', /^src\//.test(PLUGIN_SCRIPT), false);
   check('one source, dice/roll', manifest.sources.map(function (s) { return s.category + '/' + s.items.join(); }), ['dice/roll']);
   var plugin = loadPlugin({}, function () { return 0.5; });
   plugin.roll({ count: 2, sides: 6, modifier: 3 });

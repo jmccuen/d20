@@ -16,8 +16,9 @@
  * message wakes it and its radio. The JS context dies when the watchface
  * is dismissed, so on next launch everything starts again.
  *
- * The plugin itself, src/plugin/index.js, is not part of this: the Pebble
- * app runs it on its own, whether the face is showing or not.
+ * The plugin itself, plugin.js at the top of the project, is not part of
+ * this: the Pebble app runs it on its own, whether the face is showing or
+ * not.
  */
 
 var Clay = require('./clay');

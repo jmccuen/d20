@@ -88,7 +88,7 @@
     ],
     "plugin": {
       "description": "Dice for tabletop games, from the Initiative watchface. roll_dice rolls any number of dice of one kind, with a modifier if wanted, and says what came up: a d20 unless told otherwise. dice/roll lists the latest rolls, newest first. A plain d20 is also thrown on the Initiative watchface, if it is showing.",
-      "script": "src/plugin/index.js",
+      "script": "plugin.js",
       "sources": [
         {
           "category": "dice",

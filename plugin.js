@@ -1,5 +1,10 @@
 /*
- * index.js — Initiative's plugin: dice, rolled on the phone.
+ * plugin.js — Initiative's plugin: dice, rolled on the phone.
+ *
+ * It is at the top of the project and not under src/: CloudPebble takes
+ * everything in src/ outside src/pkjs for the watch's C sources, and
+ * leaves a script there out of the build. plugin.js here is also where
+ * the SDK looks when package.json names no script.
  *
  * The Pebble app (2.0 and later) runs this by itself, whether the face
  * is showing or not, for whoever asks: the Index assistant ("roll for
