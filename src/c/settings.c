@@ -49,6 +49,7 @@ static void set_defaults(Settings *s) {
   s->heart_rate = HAS_HEART ? HEART_RATE_MINUTE : HEART_RATE_HIDDEN;
   s->hide_weather = false;
   s->hide_sleep = false;
+  s->show_complication = false;
 }
 
 static void clamp(Settings *s) {
@@ -135,6 +136,8 @@ bool settings_apply(DictionaryIterator *iter) {
   /* The phone's own setting (how often it looks the weather up); 0 is never. */
   if (tuple_int(dict_find(iter, MESSAGE_KEY_WEATHER_INTERVAL), &v)) { next.hide_weather = v == 0; seen = true; }
   if (tuple_int(dict_find(iter, MESSAGE_KEY_SHOW_SLEEP), &v))    { next.hide_sleep = v == 0; seen = true; }
+  /* The phone's own setting again (how often it sends the reading); 0 is off. */
+  if (tuple_int(dict_find(iter, MESSAGE_KEY_COMPLICATION_INTERVAL), &v)) { next.show_complication = v != 0; seen = true; }
   if (!seen) return false;
 
   clamp(&next);
@@ -153,7 +156,8 @@ bool settings_apply(DictionaryIterator *iter) {
       next.roll_when_low == s_settings.roll_when_low &&
       next.heart_rate == s_settings.heart_rate &&
       next.hide_weather == s_settings.hide_weather &&
-      next.hide_sleep == s_settings.hide_sleep) {
+      next.hide_sleep == s_settings.hide_sleep &&
+      next.show_complication == s_settings.show_complication) {
     return false;
   }
   s_settings = next;

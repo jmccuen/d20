@@ -204,7 +204,7 @@ void widgets_draw_familiar(GContext *ctx, GPoint c, bool bt, bool on_page) {
 }
 
 void widgets_draw_ribbon(GContext *ctx, GRect b, int16_t doy, const char *wday,
-                         const char *date, bool bt) {
+                         const char *date, const char *lead, bool bt) {
   char buf[32];
   int day_len = snprintf(buf, sizeof(buf), "Day %d \xC2\xB7 ", doy);
   snprintf(buf + day_len, sizeof(buf) - day_len, "%s %s", wday, date);
@@ -239,6 +239,26 @@ void widgets_draw_ribbon(GContext *ctx, GRect b, int16_t doy, const char *wday,
    * some days and not on others. */
   const char *text = SMALL_SCREEN ? buf + day_len : buf;
   TextSize size = text_width(text, TEXT_18) <= avail ? TEXT_18 : TEXT_14;
+
+  /* A complication leads in place of the day count: "84% · Wed 27 May",
+   * then "84% · 27 May" if that is too long; if that is too, the banner
+   * stays as it was. A small screen keeps it a size down, so the date
+   * does not change size with the reading. text_draw's box is 120 wide. */
+  char led[48];
+  if (lead && lead[0]) {
+    int16_t room = avail < 118 ? avail : 118;
+    snprintf(led, sizeof(led), "%s \xC2\xB7 %s %s", lead, wday, date);
+    if (!SMALL_SCREEN && text_width(led, TEXT_18) <= room) {
+      text = led;  size = TEXT_18;
+    } else if (text_width(led, TEXT_14) <= room) {
+      text = led;  size = TEXT_14;
+    } else {
+      snprintf(led, sizeof(led), "%s \xC2\xB7 %s", lead, date);
+      if (text_width(led, TEXT_14) <= room) {
+        text = led;  size = TEXT_14;
+      }
+    }
+  }
   text_draw(ctx, text, size, mid, TEXT_CENTRE, ink);
 }
 

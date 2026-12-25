@@ -85,6 +85,8 @@ typedef struct {
   uint8_t  heart_rate;     /* HeartRateMode */
   bool     hide_weather;   /* no cloud, and the phone stops looking the weather up */
   bool     hide_sleep;     /* no smoke over the first camp, nor the hours in it */
+  /* In padding too, so zero is the default here as well. */
+  bool     show_complication;  /* the banner leads with a reading from a plugin */
 } Settings;
 
 /* Reads persisted settings (or defaults). Call once at startup. */

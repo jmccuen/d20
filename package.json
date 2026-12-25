@@ -47,7 +47,12 @@
       "WEATHER_INTERVAL",
       "WEATHER_TEMP",
       "WEATHER_CODE",
-      "WEATHER_TTL"
+      "WEATHER_TTL",
+      "WEATHER_TEMP_F",
+      "COMPLICATION_INTERVAL",
+      "COMPLICATION",
+      "COMPLICATION_TTL",
+      "ROLL_D20"
     ],
     "capabilities": [
       "health",
@@ -76,6 +81,67 @@
         "required": false
       }
     ],
+    "plugin": {
+      "description": "Dice for tabletop games, from the Initiative watchface. roll_dice rolls any number of dice of one kind, with a modifier if wanted, and says what came up: a d20 unless told otherwise. dice/roll lists the latest rolls, newest first. A plain d20 is also thrown on the Initiative watchface, if it is showing.",
+      "script": "src/plugin/index.js",
+      "sources": [
+        {
+          "category": "dice",
+          "items": [
+            "roll"
+          ],
+          "properties": {
+            "name": [
+              "shortText"
+            ],
+            "result": [
+              "shortText",
+              "longText",
+              "numericValue"
+            ],
+            "rolled_at": [
+              "timestamp"
+            ]
+          },
+          "supportsMultiple": true,
+          "callerPermissions": [],
+          "suggestedRefreshIntervalSec": 3600
+        }
+      ],
+      "actions": [
+        {
+          "name": "roll_dice",
+          "description": "Roll dice as a tabletop player would, e.g. 2d6+3: `count` dice with `sides` sides each, plus `modifier`. With no arguments it rolls one d20. Returns each die and the total.",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "sides": {
+                "type": "integer",
+                "description": "Sides on each die: 4, 6, 8, 10, 12, 20, 100 or any other number from 2 to 1000. 20 if left out.",
+                "minimum": 2,
+                "maximum": 1000
+              },
+              "count": {
+                "type": "integer",
+                "description": "How many dice to roll, 1 to 20. 1 if left out.",
+                "minimum": 1,
+                "maximum": 20
+              },
+              "modifier": {
+                "type": "integer",
+                "description": "A number added to the total; negative to take away. 0 if left out.",
+                "minimum": -1000,
+                "maximum": 1000
+              }
+            },
+            "required": []
+          },
+          "targets": [
+            "dice/roll"
+          ]
+        }
+      ]
+    },
     "resources": {
       "media": [
         {

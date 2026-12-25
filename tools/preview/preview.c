@@ -89,7 +89,7 @@ static void scene(const Scene *c) {
   g_hr    = c->hr;
   g_sleep = c->sleep_h * 3600 + 600;
   face_on_battery((BatteryChargeState){ .charge_percent = c->batt });
-  face_on_weather(c->temp, c->icon, 0);
+  face_on_weather(c->temp, WEATHER_TEMP_UNKNOWN, c->icon, 0);
   face_on_health(HealthEventHeartRateUpdate);
   set_date(c->mon, c->mday);
   set_time(c->h, c->m);
@@ -154,7 +154,7 @@ static void store_day(void) {
     g_dist  = day[i].steps * 3 / 4;
     g_hr    = day[i].hr;
     face_on_battery((BatteryChargeState){ .charge_percent = day[i].batt });
-    face_on_weather(day[i].temp, day[i].icon, 0);
+    face_on_weather(day[i].temp, WEATHER_TEMP_UNKNOWN, day[i].icon, 0);
     face_on_health(HealthEventHeartRateUpdate);
     set_time(day[i].h, day[i].m);
     face_on_tick(&g_tm, MINUTE_UNIT | HOUR_UNIT | (i == 0 ? DAY_UNIT : 0));
@@ -187,7 +187,7 @@ static void moment(const Moment *c, TimeUnits units) {
   g_dist  = c->steps * 3 / 4;
   g_hr    = c->hr;
   face_on_battery((BatteryChargeState){ .charge_percent = c->batt });
-  face_on_weather(c->temp, c->icon, 0);
+  face_on_weather(c->temp, WEATHER_TEMP_UNKNOWN, c->icon, 0);
   face_on_health(HealthEventHeartRateUpdate);
   set_time(c->h, c->m);
   face_on_tick(&g_tm, units);
@@ -302,7 +302,7 @@ int main(int argc, char **argv) {
     face_on_settings(mock_dict(1, k, never)); }
   face_on_battery((BatteryChargeState){ .charge_percent = 85 });
   face_on_bluetooth(true);
-  face_on_weather(28, 1, 0);
+  face_on_weather(28, WEATHER_TEMP_UNKNOWN, 1, 0);
   face_on_health(HealthEventHeartRateUpdate);
   face_on_tick(&g_tm, MINUTE_UNIT | HOUR_UNIT | DAY_UNIT);
   while (mock_anim_step(33)) {}
@@ -415,7 +415,7 @@ int main(int argc, char **argv) {
     for (int i = 0; i < events; i++) {
       bool tick = false;
       TimeUnits units = MINUTE_UNIT;
-      switch (RND(18)) {
+      switch (RND(20)) {
         case 0: case 1: case 2:                       /* a minute passes */
           tick = true; break;
         case 3:                                       /* the hour is about to turn */
@@ -434,7 +434,7 @@ int main(int argc, char **argv) {
         case 9: {                                     /* some reports go stale within minutes */
           int temp = RND(60) - 15;
           int icon = RND(6);
-          face_on_weather(temp, icon, RND(3) ? 0 : 2 + RND(5)); break;
+          face_on_weather(temp, WEATHER_TEMP_UNKNOWN, icon, RND(3) ? 0 : 2 + RND(5)); break;
         }
         case 10:
           g_hr = RND(5) ? 48 + RND(140) : 0; face_on_health(HealthEventHeartRateUpdate); break;
@@ -452,8 +452,15 @@ int main(int argc, char **argv) {
           face_on_unobstructed(quick_view ? QUICK_VIEW_Y : PBL_DISPLAY_HEIGHT); break;
         case 16:                                      /* hours pass: readings and reports go stale */
           g_time += 3 * 3600; tick = true; break;
+        case 17: {                                    /* a plugin's reading for the banner, or none */
+          static const char *const text[] = { "84%", ("72\xC2\xB0" "F"), "14:30", "$123.45", "" };
+          int which = RND(5);
+          face_on_complication(text[which], RND(3) ? 0 : 2 + RND(5)); break;
+        }
+        case 18:                                      /* the face's plugin rolled a D20 */
+          face_on_roll(1 + RND(20)); break;
         default:
-          switch (RND(14)) {
+          switch (RND(15)) {
             case 0: SET1(MESSAGE_KEY_THEME, RND(4)); break;
             case 1: SET1(MESSAGE_KEY_DICE_STYLE, RND(8)); break;
             case 2: SET1(MESSAGE_KEY_DISTANCE_UNIT, RND(3)); break;
@@ -467,6 +474,7 @@ int main(int argc, char **argv) {
             case 10: SET1(MESSAGE_KEY_HEART_RATE, RND(3)); break;
             case 11: SET1(MESSAGE_KEY_WEATHER_INTERVAL, 30 * RND(2)); break;
             case 12: SET1(MESSAGE_KEY_SHOW_SLEEP, RND(2)); break;
+            case 13: SET1(MESSAGE_KEY_COMPLICATION_INTERVAL, 15 * RND(2)); break;
             default: SET1(MESSAGE_KEY_STEP_GOAL, 2000 + 1000 * RND(12)); break;
           }
           break;
@@ -557,7 +565,7 @@ int main(int argc, char **argv) {
     face_on_unobstructed(QUICK_VIEW_Y);
     frame("quick_view_no_readings");
     quick_view_slab();
-    g_hr = 72; g_sleep = 6 * 3600 + 720; face_on_weather(28, 1, 0);
+    g_hr = 72; g_sleep = 6 * 3600 + 720; face_on_weather(28, WEATHER_TEMP_UNKNOWN, 1, 0);
     set_time(10, 27); face_on_tick(&g_tm, MINUTE_UNIT); settle();
     face_on_unobstructed(PBL_DISPLAY_HEIGHT);
     face_on_unobstructed(QUICK_VIEW_Y);
@@ -576,20 +584,49 @@ int main(int argc, char **argv) {
       face_on_settings(mock_dict(1, ku, km));
       g_steps = 12400; g_dist = 9300; g_hr = 188;
       face_on_battery((BatteryChargeState){ .charge_percent = 100 });
-      face_on_weather(-12, 4, 0);
+      face_on_weather(-12, WEATHER_TEMP_UNKNOWN, 4, 0);
       face_on_health(HealthEventHeartRateUpdate);
       set_time(12, 59); face_on_tick(&g_tm, MINUTE_UNIT); settle();
       frame("goal_reached");
       face_on_settings(mock_dict(1, ku, steps));
       g_steps = 40; g_dist = 30;
       face_on_battery((BatteryChargeState){ .charge_percent = 7 });
-      face_on_weather(4, 3, 0);
+      face_on_weather(4, WEATHER_TEMP_UNKNOWN, 3, 0);
       set_time(7, 2); face_on_tick(&g_tm, MINUTE_UNIT); settle();
       frame("first_steps");
       g_activities = HealthActivitySleep;
       set_time(23, 41); face_on_tick(&g_tm, MINUTE_UNIT); settle();
       frame("asleep");
       g_activities = 0; }
+  } else if (!strcmp(mode, "plugins")) {
+    /* What the phone's plugins put on the face. A reading leads the
+     * banner: a short one, one as long as they come, one gone stale, and
+     * the setting turned off. Then a D20 rolled on the phone, in flight
+     * and landed on its number. */
+    uint32_t k[] = { MESSAGE_KEY_COMPLICATION_INTERVAL };
+    const char *on[] = { "15" }, *off[] = { "0" };
+    face_on_settings(mock_dict(1, k, on));
+    frame("complication_none");
+    face_on_complication("84%", 0);
+    frame("complication");
+    face_on_complication("$123.45", 0);
+    frame("complication_long");
+    g_time += 4 * 3600;
+    set_time(14, 26); face_on_tick(&g_tm, MINUTE_UNIT); settle();
+    frame("complication_stale");
+    face_on_weather(28, WEATHER_TEMP_UNKNOWN, 1, 0);
+    face_on_complication("72\xC2\xB0" "F", 0);
+    frame("complication_back");
+    face_on_settings(mock_dict(1, k, off));
+    frame("complication_off");
+    face_on_settings(mock_dict(1, k, on));
+    face_on_roll(17);
+    for (int i = 0; i < 14; i++) mock_anim_step(33);
+    frame("roll_in_flight");
+    settle();
+    frame("roll_17");
+    mock_fire_timers(); settle();
+    frame("roll_over");
   } else if (!strcmp(mode, "throw24")) {
     hour_mode("2"); set_time(22, 47); face_on_tick(&g_tm, MINUTE_UNIT | HOUR_UNIT); settle();
     tap();

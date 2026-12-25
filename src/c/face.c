@@ -16,6 +16,7 @@
  *                      dice thrown across the tray. With "D20 first" on,
  *                      one big D20 is thrown alone for a random 1..20
  *                      first, holds, then the dice are thrown to the time
+ *   - Plugin roll   -> the same big D20, to a number rolled on the phone
  *   - Auto roll     -> a throw instead of the tumbles, every hour or every
  *                      minute, per the AUTO_ROLL setting
  *   - journey.c owns its own walk animation for step/sleep updates.
@@ -45,6 +46,10 @@
 
 /* --- State -------------------------------------------------------------- */
 
+/* A complication is a plugin's shortText: seven characters or so. Room
+ * for those to be two-byte ones, and the terminator. */
+#define COMPLICATION_LEN 16
+
 typedef struct {
   int16_t  day_of_year;
   char     date_str[16];  /* e.g. "26 May" */
@@ -62,21 +67,35 @@ typedef struct {
   bool     have_weather;
   time_t   weather_until;  /* the report is stale after this */
   int16_t  weather_temp_c;
+  int16_t  weather_temp_f;  /* WEATHER_TEMP_UNKNOWN: worked out from _c */
   uint8_t  weather_icon;  /* WeatherIcon */
+
+  char     complication[COMPLICATION_LEN];   /* "" when there is none */
+  time_t   complication_until;               /* stale after this */
 } FaceState;
 
 static FaceState s_state;
 
 /* Last weather report, persisted so the cloud isn't blank at launch.
  * `until` came later: a blob stored before it is shorter, and is read as
- * a report that has already gone stale. */
+ * a report that has already gone stale. `temp_f` came later still: a blob
+ * without it is read as one that gave only Celsius. */
 #define PERSIST_WEATHER 2
 typedef struct {
   int16_t temp_c;
   uint8_t icon;
   int32_t until;    /* time_t */
+  int16_t temp_f;
 } StoredWeather;
 #define STORED_WEATHER_V1_SIZE ((int)offsetof(StoredWeather, until))
+
+/* The last complication, persisted so the banner does not open on the
+ * day count and change a moment later. */
+#define PERSIST_COMPLICATION 3
+typedef struct {
+  int32_t until;    /* time_t */
+  char    text[COMPLICATION_LEN];
+} StoredComplication;
 
 /* How long a report is good for when the phone does not say. */
 #define WEATHER_TTL_DEFAULT_MIN 180
@@ -410,7 +429,11 @@ static void debug_roll_fire(void *context) {
 static void format_temp(char *buf, size_t n) {
   int t = s_state.weather_temp_c;
   if (settings_get()->temp_unit == TEMP_UNIT_F) {
-    t = (t * 9 + (t >= 0 ? 2 : -2)) / 5 + 32;
+    if (s_state.weather_temp_f != WEATHER_TEMP_UNKNOWN) {
+      t = s_state.weather_temp_f;
+    } else {
+      t = (t * 9 + (t >= 0 ? 2 : -2)) / 5 + 32;
+    }
   }
   snprintf(buf, n, "%d\xC2\xB0", t);
 }
@@ -546,11 +569,30 @@ static bool heart_shown(void) {
   return HAS_HEART && settings_get()->heart_rate != HEART_RATE_HIDDEN;
 }
 
+/* The complication goes stale as the weather does: the phone sends one
+ * when it changes or the last has nearly run out. Stale, or turned off,
+ * the banner has its day count back. */
+static bool complication_fresh(void) {
+  return settings_get()->show_complication && s_state.complication[0] != '\0' &&
+         time(NULL) < s_state.complication_until;
+}
+
+static bool s_complication_fresh;   /* as the banner was last marked */
+
+/* Repaints the banner if the complication has come or gone. */
+static void sync_complication(void) {
+  bool fresh = complication_fresh();
+  if (fresh == s_complication_fresh) return;
+  s_complication_fresh = fresh;
+  mark_ribbon();
+}
+
 static void ribbon_draw(GContext *ctx, GRect clip) {
   (void)clip;
   graphics_context_set_antialiased(ctx, true);
   widgets_draw_ribbon(ctx, GRect(0, 0, s_lay.ribbon.size.w, s_lay.ribbon.size.h),
                       s_state.day_of_year, s_state.weekday, s_state.date_str,
+                      complication_fresh() ? s_state.complication : NULL,
                       s_state.bluetooth);
 }
 
@@ -674,15 +716,27 @@ void face_init(Window *window) {
   s_state.battery_pct  = 100;
   s_state.bluetooth    = true;
   s_state.weather_icon = WEATHER_CLOUDY;
+  s_state.weather_temp_f = WEATHER_TEMP_UNKNOWN;
   StoredWeather w;
   memset(&w, 0, sizeof(w));
+  w.temp_f = WEATHER_TEMP_UNKNOWN;
   if (persist_read_data(PERSIST_WEATHER, &w, sizeof(w)) >= STORED_WEATHER_V1_SIZE) {
     s_state.have_weather   = true;
     s_state.weather_until  = (time_t)w.until;
     s_state.weather_temp_c = w.temp_c;
+    s_state.weather_temp_f = w.temp_f;
     s_state.weather_icon   = w.icon < WEATHER_COUNT ? w.icon : WEATHER_CLOUDY;
   }
   s_weather_fresh = weather_fresh();
+
+  StoredComplication sc;
+  memset(&sc, 0, sizeof(sc));
+  if (persist_read_data(PERSIST_COMPLICATION, &sc, sizeof(sc)) == (int)sizeof(sc)) {
+    sc.text[COMPLICATION_LEN - 1] = '\0';
+    memcpy(s_state.complication, sc.text, COMPLICATION_LEN);
+    s_state.complication_until = (time_t)sc.until;
+  }
+  s_complication_fresh = complication_fresh();
 
   /* In drawing order: the info scene covers the whole screen on round.
    * relayout() moves them by these places in the list. */
@@ -882,6 +936,7 @@ void face_on_tick(struct tm *tt, TimeUnits units_changed) {
   /* First, so someone who has just fallen asleep gets no roll. */
   poll_health();
   sync_weather();
+  sync_complication();
 
   /* The hour die follows the settings, and the watch's own 12/24-hour
    * setting, which changes without a word to the app. apply_settings()
@@ -958,6 +1013,28 @@ static void spot_done(void *context) {
   else throw_dice(tt);
 }
 
+/* Throws the free D20 to land on `value`, or on a random face if that is
+ * not one of its twenty. Thrown in from the wall when it first appears;
+ * while it is out it rolls again from where it lies. */
+static void spot_roll(int16_t value) {
+  physics_cancel();
+  bool entering = !s_spot;
+  if (entering) {
+    tumble_cancel(&s_hour_tumble);
+    tumble_cancel(&s_tens_tumble);
+    tumble_cancel(&s_ones_tumble);
+    die_init(&s_spot_die, DIE_D20, s_lay.spot_c, s_lay.spot_r,
+             (int16_t)(1 + rand() % 20));
+    s_spot = true;
+    mark_stage();
+  }
+  if (value < 1 || value > 20) value = (int16_t)(1 + rand() % 20);
+  physics_throw_one(&s_spot_die, value, entering);
+
+  if (s_spot_timer) app_timer_cancel(s_spot_timer);
+  s_spot_timer = app_timer_register(SPOT_SHOW_MS, spot_done, NULL);
+}
+
 /* One flick of the wrist can be reported twice, a moment apart, and the
  * second report would restart the throw the first one began. Kept well
  * under the length of a throw, so a second flick still rolls again. */
@@ -988,23 +1065,17 @@ void face_on_tap(AccelAxisType axis, int32_t direction) {
   }
 
   s_flick_ms = now_at;
-  physics_cancel();
-  bool entering = !s_spot;
-  if (entering) {
-    tumble_cancel(&s_hour_tumble);
-    tumble_cancel(&s_tens_tumble);
-    tumble_cancel(&s_ones_tumble);
-    die_init(&s_spot_die, DIE_D20, s_lay.spot_c, s_lay.spot_r,
-             (int16_t)(1 + rand() % 20));
-    s_spot = true;
-    mark_stage();
-  }
-  /* Thrown in from the wall when it first appears; a flick while it is
-   * out rolls it again from where it lies. */
-  physics_throw_one(&s_spot_die, (int16_t)(1 + rand() % 20), entering);
+  spot_roll(0);
+}
 
-  if (s_spot_timer) app_timer_cancel(s_spot_timer);
-  s_spot_timer = app_timer_register(SPOT_SHOW_MS, spot_done, NULL);
+/* The face's plugin rolled a D20 on the phone (asked to by voice, or
+ * from another app): the same throw as a flick's, to the number the
+ * phone already gave out. It was asked for, so it does not wait on the
+ * flick setting; a sleeper and a low battery still get no roll. */
+void face_on_roll(int16_t value) {
+  if (!s_warm || calm()) return;
+  if (value < 1 || value > 20) return;
+  spot_roll(value);
 }
 
 void face_on_bluetooth(bool connected) {
@@ -1018,14 +1089,15 @@ void face_on_bluetooth(bool connected) {
 #endif
 }
 
-void face_on_weather(int16_t temp_c, int16_t icon, int32_t ttl_min) {
+void face_on_weather(int16_t temp_c, int16_t temp_f, int16_t icon, int32_t ttl_min) {
   uint8_t new_icon = (icon >= 0 && icon < WEATHER_COUNT) ? (uint8_t)icon
                                                          : s_state.weather_icon;
   if (ttl_min <= 0) ttl_min = WEATHER_TTL_DEFAULT_MIN;
   bool same = s_state.have_weather && temp_c == s_state.weather_temp_c &&
-              new_icon == s_state.weather_icon;
+              temp_f == s_state.weather_temp_f && new_icon == s_state.weather_icon;
   s_state.have_weather = true;
   s_state.weather_temp_c = temp_c;
+  s_state.weather_temp_f = temp_f;
   s_state.weather_icon = new_icon;
   s_state.weather_until = time(NULL) + ttl_min * 60;
   /* The phone sends a report when the weather changes, and the same one
@@ -1033,6 +1105,7 @@ void face_on_weather(int16_t temp_c, int16_t icon, int32_t ttl_min) {
   StoredWeather w;
   memset(&w, 0, sizeof(w));
   w.temp_c = temp_c;
+  w.temp_f = temp_f;
   w.icon = s_state.weather_icon;
   w.until = (int32_t)s_state.weather_until;
   persist_write_data(PERSIST_WEATHER, &w, sizeof(w));
@@ -1044,10 +1117,47 @@ void face_on_weather(int16_t temp_c, int16_t icon, int32_t ttl_min) {
   }
 }
 
+/* Copies what fits of `text`, never the first bytes alone of a character
+ * that takes several. */
+static void copy_utf8(char *dst, size_t n, const char *text) {
+  size_t len = strlen(text);
+  if (len > n - 1) {
+    len = n - 1;
+    while (len > 0 && ((unsigned char)text[len] & 0xC0) == 0x80) len--;
+  }
+  memcpy(dst, text, len);
+  dst[len] = '\0';
+}
+
+void face_on_complication(const char *text, int32_t ttl_min) {
+  char next[COMPLICATION_LEN];
+  memset(next, 0, sizeof(next));
+  copy_utf8(next, sizeof(next), text ? text : "");
+  if (ttl_min <= 0) ttl_min = WEATHER_TTL_DEFAULT_MIN;
+  bool same = strcmp(next, s_state.complication) == 0;
+  memcpy(s_state.complication, next, sizeof(next));
+  s_state.complication_until = next[0] ? time(NULL) + ttl_min * 60 : 0;
+  /* As often as the weather is written: when the reading changes, no
+   * oftener than the setting says, and as the last one nears its end. */
+  StoredComplication sc;
+  memset(&sc, 0, sizeof(sc));
+  sc.until = (int32_t)s_state.complication_until;
+  memcpy(sc.text, next, sizeof(next));
+  persist_write_data(PERSIST_COMPLICATION, &sc, sizeof(sc));
+  if (same) {
+    sync_complication();   /* back from stale, perhaps */
+  } else {
+    s_complication_fresh = complication_fresh();
+    /* Turned off, there is nothing of it on the banner to redraw. */
+    if (settings_get()->show_complication) mark_ribbon();
+  }
+}
+
 void face_on_settings(DictionaryIterator *iter) {
   if (!settings_apply(iter)) return;
   apply_settings();
   s_weather_fresh = weather_fresh();
+  s_complication_fresh = complication_fresh();
   paint_mark_all();
 }
 

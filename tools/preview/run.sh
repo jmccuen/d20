@@ -14,6 +14,7 @@
 #   tools/preview/run.sh tick       # 10:59 -> 11:00 roll-over
 #   tools/preview/run.sh throw24    # throw with the 24-hour D20
 #   tools/preview/run.sh layouts    # the scene with each optional part turned off
+#   tools/preview/run.sh plugins    # a complication on the banner, a D20 rolled on the phone
 #   tools/preview/run.sh static gabbro   # same, on the round Pebble Round 2
 #   tools/preview/run.sh gallery    # a still of every theme and adventurer
 #   tools/preview/store.sh          # the store page's GIFs and banners, every watch

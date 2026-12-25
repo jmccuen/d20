@@ -91,17 +91,27 @@ static void prv_sync_services(void) {
 #endif
 }
 
-/* AppMessage inbox — pkjs pushes weather via WEATHER_TEMP, and the
- * config page pushes settings under their own keys. */
+/* AppMessage inbox — pkjs pushes weather via WEATHER_TEMP, a plugin's
+ * reading via COMPLICATION and a roll from the face's own plugin via
+ * ROLL_D20; the config page pushes settings under their own keys. */
 static void inbox_received(DictionaryIterator *iter, void *context) {
   Tuple *temp_t = dict_find(iter, MESSAGE_KEY_WEATHER_TEMP);
   if (temp_t) {
+    Tuple *temp_f_t = dict_find(iter, MESSAGE_KEY_WEATHER_TEMP_F);
     Tuple *code_t = dict_find(iter, MESSAGE_KEY_WEATHER_CODE);
     Tuple *ttl_t = dict_find(iter, MESSAGE_KEY_WEATHER_TTL);
     face_on_weather((int16_t)temp_t->value->int32,
+                    temp_f_t ? (int16_t)temp_f_t->value->int32 : WEATHER_TEMP_UNKNOWN,
                     code_t ? (int16_t)code_t->value->int32 : -1,
                     ttl_t ? ttl_t->value->int32 : 0);
   }
+  Tuple *comp_t = dict_find(iter, MESSAGE_KEY_COMPLICATION);
+  if (comp_t && comp_t->type == TUPLE_CSTRING) {
+    Tuple *ttl_t = dict_find(iter, MESSAGE_KEY_COMPLICATION_TTL);
+    face_on_complication(comp_t->value->cstring, ttl_t ? ttl_t->value->int32 : 0);
+  }
+  Tuple *roll_t = dict_find(iter, MESSAGE_KEY_ROLL_D20);
+  if (roll_t) face_on_roll((int16_t)roll_t->value->int32);
   face_on_settings(iter);
   prv_sync_services();
 }
@@ -147,9 +157,10 @@ static void prv_init(void) {
   /* face_init has loaded the settings by now. */
   prv_sync_services();
 
-  /* AppMessage: weather from pkjs and settings from the config page.
-   * The config page sends every setting in one message, about 170 bytes
-   * for the sixteen there are now; a message that does not fit is
+  /* AppMessage: weather, the complication and rolls from pkjs, and
+   * settings from the config page.
+   * The config page sends every setting in one message, about 180 bytes
+   * for the seventeen there are now; a message that does not fit is
    * dropped whole and the settings silently do not change, so the inbox
    * has room for a good many more. */
   app_message_register_inbox_received(inbox_received);

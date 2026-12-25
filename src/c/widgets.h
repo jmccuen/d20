@@ -32,10 +32,13 @@ void widgets_apply_theme(uint8_t familiar);
 /* Rectangular: quill + date + familiar across the banner (no quill on
  * the Time). Round: the date on a pill filling `bounds` (familiar drawn
  * separately). The date is "Day 147 · Wed 27 May", a size down if it does
- * not fit; on a small screen, "Wed 27 May". */
+ * not fit; on a small screen, "Wed 27 May".
+ * `lead`: a complication to lead with in place of the day count
+ * ("84% · Wed 27 May"), or NULL. It loses the weekday before it is left
+ * out for want of room. */
 void widgets_draw_ribbon(GContext *ctx, GRect bounds, int16_t day_of_year,
                          const char *weekday, const char *date_str,
-                         bool bluetooth);
+                         const char *lead, bool bluetooth);
 
 /* The familiar alone, centred on `c`; faint when bluetooth is false.
  * on_page: drawn straight on the page (round) rather than the banner. */

@@ -4,8 +4,9 @@
  * Each messageKey must be listed in package.json and is read on the
  * watch in src/c/settings.c. Select values are sent as strings and parsed
  * there, so the numbers here needs to match the enums in theme.h / settings.h.
- * WEATHER_INTERVAL is also read by index.js, from Clay's stored settings:
- * it is how often the phone looks the weather up.
+ * WEATHER_INTERVAL and COMPLICATION_INTERVAL are also read on the phone
+ * (weather.js, complication.js), from Clay's stored settings: they are
+ * how often the phone tells the watch the weather and the complication.
  *
  * The Time, Time Steel and Time Round have no heart rate sensor, and no
  * room in the scene for last night's sleep: SCENE_BIG keeps those two
@@ -115,7 +116,7 @@ module.exports = [
       },
       {
         type: 'select', messageKey: 'WEATHER_INTERVAL', label: 'Weather', defaultValue: '60',
-        description: 'How often to check the weather',
+        description: 'How often to check the weather. It comes from the Pebble app\'s weather, for your first location there, or from Open-Meteo if the app has none.',
         options: [
           { label: 'Hide', value: '0' },
           { label: 'Every 15 minutes', value: '15' },
@@ -123,6 +124,17 @@ module.exports = [
           { label: 'Every hour', value: '60' },
           { label: 'Every 2 hours', value: '120' },
           { label: 'Every 4 hours', value: '240' }
+        ]
+      },
+      {
+        type: 'select', messageKey: 'COMPLICATION_INTERVAL', label: 'Complication', defaultValue: '0',
+        description: 'Leads the banner with the first of your complications that fits, in place of the day count. Choose them in the Pebble app: Settings, Plugins, Complications. Needs Pebble app 2.0 or later.',
+        options: [
+          { label: 'Off', value: '0' },
+          { label: 'Update every 5 minutes', value: '5' },
+          { label: 'Update every 15 minutes', value: '15' },
+          { label: 'Update every 30 minutes', value: '30' },
+          { label: 'Update every hour', value: '60' }
         ]
       },
       {
