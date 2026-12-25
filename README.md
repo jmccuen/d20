@@ -58,8 +58,9 @@ and a C compiler.
 The watch is `emery` (Time 2), `gabbro` (Round 2), `basalt` (Time, Time
 Steel) or `chalk` (Time Round).
 
-The store page's files, four GIFs and a banner for each watch, come from
-the same renders:
+The store page's files, five GIFs and a banner for each watch, come from
+the same renders. The fifth GIF is the face with the plugins at work, a
+complication leading the banner and a D20 rolled on the phone:
 
     tools/preview/store.sh            # into output/store
 

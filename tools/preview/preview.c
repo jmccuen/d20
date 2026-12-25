@@ -174,11 +174,14 @@ static void store_still(const char *asset, const char *theme, const char *dice,
 
 /* --- Store page --------------------------------------------------------- */
 
-/* The four GIFs of a watch's store page. Each is a morning, a flick for
+/* The five GIFs of a watch's store page. Each is a morning, a roll of
  * the D20, the throw back to the time, and then the day going by: the
  * hours, the steps, the weather and the battery. The first is the face
- * as it is installed; the others are a theme each, with the other ways
- * of showing the hour. tools/preview/store.py makes the GIFs. */
+ * as it is installed; the next three are a theme each, with the other
+ * ways of showing the hour. The fifth is what the Pebble app's plugins
+ * put on the face: a complication leading the banner, kept up through
+ * the day, and a D20 rolled on the phone. tools/preview/store.py makes
+ * the GIFs. */
 
 typedef struct { int h, m, steps, batt, temp, icon, hr; } Moment;
 
@@ -211,6 +214,12 @@ typedef struct {
   int mon, mday;       /* the date, 2026 */
   int roll;            /* what the D20 lands on */
   Moment day[5];
+  /* With the Pebble app's plugins. `lead`: the complication the phone
+   * has for the banner at each of the five moments; none, and the
+   * setting is off. `phone_roll`: the D20 is rolled on the phone, by the
+   * face's plugin, and not by a flick. */
+  const char *lead[5];
+  bool phone_roll;
 } StoreGif;
 
 static void store_gif(const StoreGif *g) {
@@ -218,11 +227,14 @@ static void store_gif(const StoreGif *g) {
                    MESSAGE_KEY_ADVENTURER, MESSAGE_KEY_TEMP_UNIT, MESSAGE_KEY_DISTANCE_UNIT,
                    MESSAGE_KEY_HOUR_MODE, MESSAGE_KEY_ALWAYS_D20, MESSAGE_KEY_LOW_POWER,
                    MESSAGE_KEY_AUTO_ROLL, MESSAGE_KEY_ROLL_ON_SHAKE, MESSAGE_KEY_FLICK_D20,
-                   MESSAGE_KEY_HEART_RATE, MESSAGE_KEY_WEATHER_INTERVAL, MESSAGE_KEY_SHOW_SLEEP };
-  /* The rest as the settings page has them to begin with. */
-  const char *v[15] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, "1", "1", "1", "0", "60", "1" };
+                   MESSAGE_KEY_HEART_RATE, MESSAGE_KEY_WEATHER_INTERVAL, MESSAGE_KEY_SHOW_SLEEP,
+                   MESSAGE_KEY_COMPLICATION_INTERVAL };
+  /* The rest as the settings page has them to begin with; the
+   * complication is on for a GIF that has one. */
+  const char *v[16] = { 0, 0, 0, 0, 0, 0, 0, 0, 0, "1", "1", "1", "0", "60", "1",
+                        g->lead[0] ? "15" : "0" };
   for (int i = 0; i < 9; i++) v[i] = g->set[i];
-  face_on_settings(mock_dict(15, k, v));
+  face_on_settings(mock_dict(16, k, v));
 
   set_date(g->mon, g->mday);
   g_sleep = 7 * 3600 + 600;
@@ -231,14 +243,20 @@ static void store_gif(const StoreGif *g) {
 
   begin(g->asset);
   hold(600);
+  if (g->lead[0]) {     /* the phone's first reading takes the day count's place */
+    face_on_complication(g->lead[0], 0);
+    hold(900);
+  }
   srand(seed_for_roll(g->roll));
-  tap();
+  if (g->phone_roll) face_on_roll((int16_t)g->roll);
+  else tap();
   play();
   hold(1300);
   mock_fire_timers();   /* the D20 has been on show long enough */
   play();
   hold(500);
   for (unsigned i = 1; i < sizeof(g->day) / sizeof(g->day[0]); i++) {
+    if (g->lead[i]) face_on_complication(g->lead[i], 0);
     moment(&g->day[i], MINUTE_UNIT | HOUR_UNIT);
     play();
     hold(700);
@@ -278,6 +296,17 @@ static void store_gifs(void) {
         { 12, 45,  5600,  48,  0, 2,  79 },
         { 15, 10,  8200,  30,  1, 1, 102 },
         { 17, 55, 10400,   6, -2, 0,  68 } } },
+    /* With the Pebble app's plugins: Parchment with emerald dice. The
+     * banner leads with the phone's battery, which is what the app's own
+     * list of complications comes to while the cloud has the temperature,
+     * and the D20 is rolled on the phone. */
+    { "5_plugins", { "0", "7", "4", "2", "0", "0", "0", "0", "1" }, 5, 21, 18,
+      { {  8, 20,   700,  91, 16, 0,  66 },
+        { 10, 45,  3100,  78, 21, 1,  90 },
+        { 13, 10,  5600,  64, 25, 0,  81 },
+        { 15, 35,  8300,  47, 26, 1, 112 },
+        { 18,  5, 10800,  29, 22, 2,  73 } },
+      { "96%", "84%", "71%", "58%", "42%" }, true },
   };
   for (unsigned i = 0; i < sizeof(gifs) / sizeof(gifs[0]); i++) store_gif(&gifs[i]);
 }
